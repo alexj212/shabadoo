@@ -101,11 +101,14 @@ deploy: install
 #              of synced skills (11 MB of opaque ids). Each machine fills its
 #              own; shipping one machine's copy to every node is 11 MB of
 #              somebody else's cache in every binary.
+#   --exclude /.trash   skills/.trash is where Claude Code parks a skill it
+#              deleted. Vendoring it would install a deleted skill on every
+#              node (found 2026-12-09: a removed skill, 9 files).
 # ---------------------------------------------------------------------------
 VENDOR_EXCLUDES := --exclude='.git' --exclude='.gitmodules' --exclude='*.bak.*' \
                    --exclude='__pycache__' --exclude='*.pyc' --exclude='.venv' \
                    --exclude='node_modules' --exclude='.DS_Store' \
-                   --exclude='/synced'
+                   --exclude='/synced' --exclude='/.trash'
 # CLAUDE.md is DELIBERATELY ABSENT. It is owned by config/ — the portable half,
 # the thing every machine is meant to receive improvements to — and vendoring the
 # live copy into config.local/ made a personal snapshot mask it permanently.
