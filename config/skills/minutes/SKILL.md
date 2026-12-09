@@ -91,6 +91,13 @@ Transcription then runs **in the background**, at roughly 7x real time — a
 two-hour call took 30 minutes. `minutes list` shows `transcribing` until done.
 Do not block a turn waiting on it; check back.
 
+With `transcription.live` on, finished 5-minute segments are transcribed
+*during* the recording, so after `stop` only the last few minutes are left —
+about a minute and a half whatever the meeting's length. It is off by default
+because it runs the model on the GPU during the call, and it **refuses a hosted
+backend**: that would upload the meeting while it is still happening. The
+transcript is the same either way; only when it is ready changes.
+
 There is also a foreground form, which runs until the duration elapses or the
 terminal is interrupted:
 
@@ -203,6 +210,65 @@ it addressable before it has ever been opened.
 An unreachable agent is different and transient: same fallback, and retrying
 later is reasonable.
 
+## Stopping itself when the room goes quiet
+
+**Off unless somebody turns it on**, and the reason is the direction it fails
+in: stopping a recording that is still a meeting loses the rest of it until a
+human notices a dialog, and a genuine two-minute pause — a break, a demo nobody
+narrates, somebody reading a document — is an ordinary thing for a meeting to
+contain.
+
+```
+minutes config set silence.stopAfterSeconds 120   # 0, the default, never stops
+minutes config set silence.thresholdDBFS -45      # what counts as quiet
+minutes config unset silence.thresholdDBFS        # back to unset, not to -45
+```
+
+**`unset` is not `set` to the default value**, and the display draws the
+difference — `(default)` rather than a number. Use it to undo a probe: a
+threshold left loose is a recording that stops while somebody is still talking,
+and on a machine with no indicator there is no button to carry on.
+
+**It needs EVERY track quiet, never one.** A quiet microphone while the far end
+talks is somebody listening; a quiet system track while the microphone carries
+speech is an ordinary meeting with nothing being played. Only both together mean
+the room has gone.
+
+**A track that has delivered nothing disarms it rather than counting as quiet**,
+and it says so in the log — otherwise one dead endpoint would stop a meeting the
+other track is recording perfectly well. It re-arms and says so if that track
+starts late. If auto-stop is configured and never seems to fire, that message is
+why.
+
+**To test it, play something for a few seconds first, then go quiet.** A render
+endpoint that nothing has opened delivers no packets at all, so "say nothing,
+play nothing" disarms the check by design and the recording runs to full
+duration — which reads as the feature being broken. Waking the tap is what arms
+it; the silence after is what it measures. True on any freshly booted machine,
+not just one whose tap is misbehaving.
+
+**Check the threshold against the room before trusting it.** A microphone floor
+above `thresholdDBFS` means a silent room never counts as quiet and auto-stop
+can never fire. One Mac measured -27.9 dBFS with nobody in the room, well above
+the -45 default. `minutes list` reports per-segment peaks, which is where to
+read your own floor from.
+
+On Windows the tray raises a dialog and its menu becomes **Start recording**.
+Clicking it **resumes the same meeting**: same directory, same manifest, one
+transcript, with the gap sitting in the audio as the silence it was. The icon
+goes grey while stopped, because a red dot over a recording that is not running
+is a false disclosure.
+
+**Where there is no indicator — macOS, or Windows with the tray helper
+missing — there is no button to press**, so the recording finishes normally
+rather than waiting for a click nobody can make. Auto-stop still works; resuming
+does not.
+
+**Tell the user the meeting has a hole in it.** A pause is recorded in the
+manifest and stated in the delivery brief, because padded silence and a meeting
+nobody spoke in are identical in the audio. Never write notes that treat a
+stopped stretch as a lull.
+
 ## A transcript is a credential store
 
 **People read passwords, tokens and addresses aloud on calls.** A verbatim
@@ -251,10 +317,21 @@ two-hour transcript end to end is what backs it.
 The brief states the ask: **decisions**, **action items with owners**, **open
 questions**. Beyond that:
 
-0. **Check the project for notes before writing any.** A brief arriving is not
-   evidence that notes are missing — it is only evidence that this tool asked.
-   A 1:1 was written up in full before somebody noticed notes for it had existed
-   since the day of the meeting. Look first; the answer may be "already filed".
+0. **Check the project for notes before writing any, and check by opening the
+   file.** A brief arriving is not evidence that notes are missing — it is only
+   evidence that this tool asked. A 1:1 was written up in full before somebody
+   noticed notes for it had existed since the day of the meeting.
+
+   **But a matching date is not a matching meeting, and that is the more
+   expensive mistake.** One day held two calls with the same person: a
+   97-minute one at 10:54 and a 46-minute one at 13:06, on unrelated subjects.
+   A note existed for the second, so the first read as already done — and its
+   transcript was about to be deleted, which would have lost the meeting
+   outright. What separated them was opening the file and finding a different
+   length, a different time and a different attendee.
+
+   So the two answers are "already filed, and I confirmed it is this meeting"
+   and "not filed". *Probably filed* is neither.
 1. **Read the flagged stretches before quoting anything.** A brief may carry
    stretches marked *the other side was silent* — the far end said nothing for
    over two minutes. What the microphone picked up there may be the room rather
@@ -283,7 +360,7 @@ can be redone. Bring the refusal to the user; do not clear it on their behalf.
 |---|---|---|
 | transcript has far-end-silent stretches | `--include-flagged` | may be the room, not the meeting — read it first, or send a write-up with `--notes` |
 | `rm` on a recording whose notes never went anywhere | `--undelivered` | that is the only copy of a meeting nobody has read |
-| something is already recording | `--force` | records the same meeting twice and makes a bare `stop` ambiguous |
+| something is already recording | `--force` | records the same meeting twice and makes a bare `stop` ambiguous. A recording that is only *transcribing* does not trigger this — start the next meeting normally |
 | `--app` matched nothing, or two things | (none) | naming the wrong process records silence |
 | preflight says an endpoint will not start | (none) | the recording would be missing half the conversation |
 | preflight is **waiting** for a permission dialog | (none) | nothing is broken; somebody has to answer it. Do not report this as a failure |
@@ -312,7 +389,7 @@ unknown key is refused with near-misses rather than silently ignored, which is
 what hand-editing the JSON used to do.
 
 `minutes config set --help` lists the keys. They are `transcription.{backend,
-model, language, device, baseUrl, apiKeyEnv, afterStop}`,
+model, language, device, baseUrl, apiKeyEnv, afterStop, live}`,
 `delivery.{to, coreSession, auto}` and
 `retention.{keepDays, keepCount, keepUndelivered}`.
 
@@ -339,6 +416,8 @@ deleting anything unprompted.
 | `status` says `interrupted` | the supervisor died. Completed segments are intact, the manifest is valid, at most a few seconds of the in-progress segment is lost |
 | `interrupted` while transcribing | audio is complete and safe; only the transcript is missing. `minutes transcribe` produces it |
 | `dropped N microphone line(s) that were echoes` | the meeting was on speakers. Headphones avoid it entirely |
+| `auto-stop is not armed` | a track has delivered no audio at all, so there is nothing to call quiet. Auto-stop will not fire until it does |
+| a recording stopped by itself | `silence.stopAfterSeconds` is set and every track went quiet. Nothing is broken; the tray offers **Start recording** to carry on with the same meeting |
 | `whisper failed on device cuda` | set `device` to `cpu` in the config or fix the GPU. It will not silently fall back |
 | `the shabadoo agent is not reachable` | expected with no agent running. The brief is at `delivery.md`; nothing was lost |
 
@@ -359,7 +438,9 @@ sitting right there looking like it would work.
 
 `~/minutes` by default (`$MINUTES_ROOT`, or `--root`). Per recording:
 `manifest.json`, `mic-NNN.wav` / `system-NNN.wav` (5-minute chunks),
-`transcript.txt`, `transcript.json`, `recorder.log`.
+`transcript.txt`, `transcript.json`, `recorder.log`, and `transcribe-cache/`
+(the model's output per segment — transcript text, so it is as sensitive as
+the transcript and goes wherever the recording goes).
 
 Other environment: `MINUTES_MARKER`, `MINUTES_HELPER`, `MINUTES_CONFIG`,
 `MINUTES_WHISPER`, `SHABADOO_SOCKET`.
