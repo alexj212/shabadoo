@@ -588,12 +588,18 @@ since exited, from a build no longer on disk, so the lookup finds no bundle ID
 binary cannot reach it; only a server started by a build carrying the plist
 can.
 
-**Outcome, 2026-12-19:** Alex reported that the mac's sessions have LAN
-access, after three upgrades to builds carrying the plist (each a new UUID).
-What made it work was not recorded here: the decisive test (probing after the
-launcher has exited, on a UUID nehelper had never seen) never reported back.
-So it is not established whether a grant survives a rebuild in general. If LAN
-access breaks after an upgrade, that is the first thing to suspect.
+**The plist alone does not hold, measured 2026-12-19.** The mac's sessions are
+still blocked (Homebrew curl: `No route to host`; Apple `nc` from the same
+shell connects), from a tmux server started 2026-11-10 18:55, eight minutes
+AFTER the first plist build was installed. So a server started by a build that
+carries the plist is blocked too. What fits every reading so far: macOS found
+the bundle ID only by the starting process's PID while it was alive, and never
+by the binary's UUID, and that starter has since exited and its binary has been
+upgraded off disk. If so, a restart works only until the starter exits or the
+next upgrade. Not yet confirmed from the current nehelper lines. The likely fix
+is TN3179's route for launchd agents: `AssociatedBundleIdentifiers` naming a
+registered app bundle, so the responsible code resolves by bundle rather than
+by a pid or UUID that an upgrade destroys.
 
 ## Versions
 

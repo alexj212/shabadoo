@@ -16,7 +16,7 @@ read-only (decided 2026-12-19).
 
 ## Log
 - 2026-12-19 Alex decided the first "Hey Shaba" phase is read-only: status, what is blocked, inbox counts, what a project is doing. "Tell <project>" waits. Recorded in docs/voice-ha.md
-- 2026-12-19 Alex reported that the mac's sessions have LAN access (adb, Homebrew curl), closing task 2aa6249a. The darwin builds carry an embedded Info.plist since v0.4.96-2
+- 2026-12-19 the mac's sessions are still blocked from the LAN (measured by the mac at 00:50), from a tmux server started after the plist build was installed, so the embedded plist alone does not hold. Task 2aa6249a reopened; the likely fix is a registered app bundle plus AssociatedBundleIdentifiers (TN3179)
 - 2026-10-09 homelab measured both things the voice design rested on: the Voice PE has an assistant select per wake-word slot, and Home Assistant reaches the hub (200, valid TLS). Not established: that slot 2 routes to its own assistant, or that the slots survive custom firmware
 - 2026-10-09 "Hey Shaba" designed (docs/voice-ha.md): a custom Home Assistant
   conversation agent on its OWN pipeline and wake word, calling a new
