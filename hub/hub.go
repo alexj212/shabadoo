@@ -107,6 +107,10 @@ type Hub struct {
 	byToken map[string]*conn
 	pending map[string]chan result
 
+	// recordings holds uploads from the wearable until a node imports them.
+	// nil until --recordings is set: the endpoints then answer 404.
+	recordings *RecordingStore
+
 	// releases holds binaries an operator published, for pushing to nodes.
 	// nil until a release directory is configured.
 	releases *ReleaseStore

@@ -249,7 +249,9 @@ imported twice.
    save; waiting on Alex to deploy.
 2. The `recorder` scope, `pair --scope recorder`, the two upload endpoints,
    receipts, quotas, and the `docs/mobile-client.md` entry the docs test
-   requires.
+   requires. Built 2026-12-19 (`hub/recordings.go`), not deployed. Also built:
+   the pairing page declines a recorder code without using it up, and audio
+   that contradicts details already stored is 409.
 3. The node side: the agent endpoints, the `recording_import` op, the resend.
 4. Deploy: the bind mount and `--recordings` flags on dm (homelab confirms the
    path is not backed up and raises the Traefik timeout), then a slow 25 MB

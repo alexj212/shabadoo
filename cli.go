@@ -216,7 +216,8 @@ func runPair(args []string) {
 	self := fset.Bool("self", false, "redeem the code immediately and store the token for this CLI")
 	code := fset.String("code", "", "redeem this existing code instead of minting one (bootstrap)")
 	qr := fset.Bool("qr", false, "print a QR code of the pairing URL, to scan with a phone")
-	scope := fset.String("scope", "", "`read` for a device that can watch but not drive a pane")
+	scope := fset.String("scope", "", "`read` for a device that can watch but not drive a pane; "+
+		"`recorder` for the wearable's phone app, which may only upload recordings")
 	fset.Usage = func() {
 		fmt.Fprint(os.Stderr, `usage: shabadoo pair [flags]
 
@@ -289,10 +290,10 @@ flags:
 	body := map[string]any{"label": name}
 	asked := ""
 	if *scope != "" {
-		if *scope != "read" {
-			fatalf("--scope: only `read` is a scope (omit it for full access)")
+		if *scope != "read" && *scope != "recorder" {
+			fatalf("--scope: `read` or `recorder` (omit it for full access)")
 		}
-		asked = "read"
+		asked = *scope
 		body["scope"] = asked
 	}
 	raw, err := c.do("POST", "/api/devices/code", body)
@@ -361,8 +362,12 @@ flags:
 
 	fmt.Printf("device: %s\n", minted.Label)
 	kind := "full access"
-	if minted.Scope == "read" {
+	switch minted.Scope {
+	case "read":
 		kind = "READ-ONLY — this device can watch but never type into a pane"
+	case "recorder":
+		kind = "RECORDER — uploads recordings only. Scan this in the Shaba Recorder app, " +
+			"not with the Camera: a browser would use the code up"
 	}
 	fmt.Printf("scope: %s\n", kind)
 

@@ -166,6 +166,11 @@ func runHub(args []string) {
 		"ElevenLabs conversational agent id")
 	releaseDir := fset.String("releases", "",
 		"directory for binaries published for node upgrades (empty disables `shabadoo upgrade`)")
+	recordingsDir := fset.String("recordings", "",
+		"directory for recordings uploaded from the wearable, OUTSIDE any backed-up path "+
+			"(empty disables the upload endpoints)")
+	recordingsQuota := fset.Int("recordings-quota-mb", 2048,
+		"most megabytes of recordings held at once; uploads past it get 503 and retry")
 	auditDays := fset.Int("audit-retention-days", 90,
 		"how long to keep audit and retrieval rows; 0 keeps them forever")
 	fset.Parse(args)
@@ -232,6 +237,15 @@ func runHub(args []string) {
 		}
 		h.SetReleases(rs)
 		log.Printf("hub: node upgrades enabled, %d release(s) in %s", len(rs.List()), *releaseDir)
+	}
+
+	if *recordingsDir != "" {
+		rec, rerr := hub.OpenRecordingStore(*recordingsDir, int64(*recordingsQuota)<<20)
+		if rerr != nil {
+			log.Fatalf("hub: recordings: %v", rerr)
+		}
+		h.SetRecordings(rec)
+		log.Printf("hub: recording uploads enabled in %s", rec)
 	}
 
 	mux := http.NewServeMux()

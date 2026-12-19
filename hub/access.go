@@ -76,8 +76,9 @@ type Identity struct {
 // Credential scopes. Deliberately two values, not a permission system: the
 // distinction that matters is "can this thing drive a pane".
 const (
-	ScopeFull = ""     // everything, the default
-	ScopeRead = "read" // GETs, plus renewing its own token
+	ScopeFull     = ""         // everything, the default
+	ScopeRead     = "read"     // GETs, plus renewing its own token
+	ScopeRecorder = "recorder" // uploading recordings and renewing; nothing else, not even a GET
 )
 
 // normalizeScope returns a scope's canonical form and whether this build knows
@@ -96,8 +97,29 @@ func normalizeScope(s string) (string, bool) {
 		return ScopeFull, true
 	case ScopeRead:
 		return ScopeRead, true
+	case ScopeRecorder:
+		return ScopeRecorder, true
 	}
 	return s, false
+}
+
+// recorderAllowed reports whether a recorder-scoped credential may make this
+// request: the two recording uploads and renewing itself, by exact method and
+// path, and nothing else. An allowlist, so an endpoint added later is refused
+// to it rather than quietly permitted.
+func recorderAllowed(r *http.Request) bool {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/devices/renew" {
+		return true
+	}
+	if r.Method != http.MethodPut {
+		return false
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/recordings/")
+	if !ok {
+		return false
+	}
+	id, part, ok := strings.Cut(rest, "/")
+	return ok && validRecordingID(id) && (part == "audio" || part == "meta")
 }
 
 // AccessVerifier validates Cloudflare Access JWTs against the team's published

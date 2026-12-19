@@ -298,6 +298,26 @@ CREATE TABLE IF NOT EXISTS devices (
   expires    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS devices_tenant ON devices(tenant);
+-- Receipts for recordings uploaded from the wearable (recordings.go). An id, a
+-- checksum, a size and a state: never anything from the details file, which
+-- carries where a recording was made.
+CREATE TABLE IF NOT EXISTS recordings (
+  tenant     TEXT NOT NULL,
+  id         TEXT NOT NULL,
+  device     TEXT NOT NULL DEFAULT '',
+  sha256     TEXT NOT NULL DEFAULT '',
+  size       INTEGER NOT NULL DEFAULT 0,
+  meta       INTEGER NOT NULL DEFAULT 0,
+  -- received | complete | importing | imported | failed | conflict
+  state      TEXT NOT NULL DEFAULT 'received',
+  audio_at   INTEGER NOT NULL DEFAULT 0,
+  wait_until INTEGER NOT NULL DEFAULT 0,
+  sent_at    INTEGER NOT NULL DEFAULT 0,
+  sends      INTEGER NOT NULL DEFAULT 0,
+  created    INTEGER NOT NULL,
+  updated    INTEGER NOT NULL,
+  PRIMARY KEY (tenant, id)
+);
 `
 
 func (s *Store) migrate(ctx context.Context) error {

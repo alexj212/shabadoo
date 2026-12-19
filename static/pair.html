@@ -144,7 +144,7 @@ async function pair() {
     const r = await fetch("/api/devices/redeem", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, label }),
+      body: JSON.stringify({ code, label, browser: true }),
     });
     if (!r.ok) throw new Error((await r.text()).trim() || ("HTTP " + r.status));
     const out = await r.json();

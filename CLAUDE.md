@@ -2395,6 +2395,9 @@ first step is built: scopes now fail closed (`normalizeScope` in
 full access, so a scope added later would have had full access on every older
 build. An unknown scope now gets 403 on every request, minting refuses it, and
 `shabadoo pair` refuses a code whose scope differs from the one it asked for.
+Step 2 is built too (`hub/recordings.go`, `--recordings DIR`): the `recorder`
+scope, which reaches the two uploads and renewal and nothing else, not even a
+GET, plus receipts and quotas. Not deployed: going live is a separate yes.
 
 ## The MCP bridge (`shabadoo mcp`)
 

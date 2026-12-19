@@ -91,10 +91,19 @@ func Middleware(p IdentityProvider, next http.Handler) http.Handler {
 		// A scope this build does not know gets nothing, not everything: see
 		// normalizeScope. 403, not 401: the credential is genuine, and a client
 		// must not discard it because this coordinator is older than it is.
-		if _, known := normalizeScope(id.Scope); !known {
+		scope, known := normalizeScope(id.Scope)
+		if !known {
 			http.Error(w, fmt.Sprintf("forbidden: this credential's scope %q is not one this "+
 				"coordinator knows, so it may do nothing (the token is valid; do not discard it)",
 				id.Scope), http.StatusForbidden)
+			return
+		}
+		// A recorder credential reaches its uploads and nothing else, reads
+		// included: it is held by a phone app nobody watches, so it must not be
+		// able to see sessions, transcripts or devices if it leaks.
+		if scope == ScopeRecorder && !recorderAllowed(r) {
+			http.Error(w, "forbidden: this credential may only upload recordings "+
+				"(the token is valid; do not discard it)", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
@@ -430,6 +439,20 @@ func (d *DeviceStore) NewScopedEnrolCode(id Identity, scope string) string {
 }
 
 // Redeem exchanges a pairing code for a device token, returned exactly once.
+// codeScope returns the scope a live code would grant, without consuming it,
+// or "" when the code is unknown or expired. Knowing the code is already
+// knowing the secret, so this reveals nothing a guesser lacks.
+func (d *DeviceStore) codeScope(code string) string {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e, ok := d.codes[code]
+	if !ok || d.now().After(e.expires) {
+		return ""
+	}
+	return e.scope
+}
+
 func (d *DeviceStore) Redeem(code, label string) (string, Device, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
 
@@ -835,10 +858,21 @@ func (d *DeviceStore) PublicRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /api/devices/redeem", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Code  string `json:"code"`
-			Label string `json:"label"`
+			Code    string `json:"code"`
+			Label   string `json:"label"`
+			Browser bool   `json:"browser"`
 		}
 		if !readJSON(w, r, &req) {
+			return
+		}
+		// A browser has no use for an upload-only token, and redeeming the
+		// code there would use it up before the app could. So the pairing page
+		// says it is a browser, and a recorder code is declined WITHOUT being
+		// consumed. Asked for by shaba-esp32: scanning the QR with the Camera
+		// opens this page.
+		if req.Browser && d.codeScope(req.Code) == ScopeRecorder {
+			http.Error(w, "Scan this in the Shaba Recorder app. This code is for an upload-only "+
+				"device, so this page has not used it.", http.StatusConflict)
 			return
 		}
 		// This is the only endpoint outside the identity middleware, so it is

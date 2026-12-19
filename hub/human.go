@@ -38,6 +38,9 @@ func writeAllowed(r *http.Request) bool {
 	if scope == ScopeFull {
 		return true
 	}
+	if scope == ScopeRecorder {
+		return recorderAllowed(r)
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return true
 	}
@@ -130,6 +133,12 @@ func HumanRoutes(mux *http.ServeMux, hub *Hub, store *Store, devices *DeviceStor
 	// iOS hands the app a new APNs token on reinstall, on restore, and at its
 	// own discretion, so the app re-registers on every launch.
 	mux.HandleFunc("PUT /api/devices/self/push", h.setPushToken)
+
+	// Recordings from the wearable's phone app (recordings.go). Writes, so
+	// behind requireWrite; a recorder-scoped token reaches these and renewal
+	// and nothing else, enforced in the middleware.
+	mux.HandleFunc("PUT /api/recordings/{id}/audio", requireWrite(h.putRecording("audio")))
+	mux.HandleFunc("PUT /api/recordings/{id}/meta", requireWrite(h.putRecording("meta")))
 
 	// Shipping a new binary to a node. Both are writes in the fullest sense —
 	// publishing decides what code every host will run, and upgrading makes one

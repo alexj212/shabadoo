@@ -303,6 +303,32 @@ response's `X-Shabadoo-Token-Expires` header carries the NEW expiry, the same as
 not be saved, the token still works and the answer is 503 with `Retry-After`
 (seconds). Keep the token and retry; only a 401 means pair again.
 
+### Uploading recordings (the wearable's phone app)
+
+Only a device paired with `shabadoo pair --scope recorder` is meant to call
+these, and a recorder token can reach nothing else: no GETs, no sessions, no
+devices, only these two uploads and `POST /api/devices/renew`. The design,
+receipt and repeat rules are `docs/recordings.md`. Answered 404 when the
+coordinator was started without `--recordings`.
+
+```http
+PUT {coord}/api/recordings/{id}/audio     X-Content-SHA256: <64 hex>   body: the Ogg file
+PUT {coord}/api/recordings/{id}/meta      body: the details JSON, at most 16 KB
+→ {"id": "000123-7f3a", "sha256": "…", "size": 123362, "complete": true}
+```
+
+`id` must match `^[0-9]{6}-[0-9a-f]{4}$`. `sha256` and `size` are computed
+from the bytes the coordinator wrote. `complete` is true only when both files
+are stored and the audio's checksum equals the one in the details: delete your
+copy on that, never earlier. The same audio again returns the same receipt; a
+different checksum under the same id is 409. Details may be resent, and a known
+position is never replaced by `unknown`.
+
+400 malformed id, body or checksum; 409 conflicting audio; 413 audio over 25 MB
+or details over 16 KB: stop that one recording. 503 (with `Retry-After` in
+seconds) means storage is full, too many uploads are in flight, or a write
+failed: keep the file and retry. 401 means pair again.
+
 ### Registering for push
 
 ```http

@@ -34,7 +34,7 @@ func TestUnknownScopeIsAdmittedToNothing(t *testing.T) {
 		return rec.Code, rec.Body.String()
 	}
 
-	unknown := tokenFor("recorder")
+	unknown := tokenFor("admin-2027")
 	for _, m := range []string{"GET", "POST", "PUT"} {
 		code, body := call(m, unknown)
 		if code != http.StatusForbidden || ran {
@@ -58,8 +58,8 @@ func TestWriteCheckRefusesAnUnknownScope(t *testing.T) {
 		scope, method string
 		want          bool
 	}{
-		{"recorder", "GET", false},
-		{"recorder", "POST", false},
+		{"admin-2027", "GET", false},
+		{"admin-2027", "POST", false},
 		{"Read", "GET", false}, // case matters: not a known scope
 		{ScopeFull, "POST", true},
 		{"full", "POST", true},
@@ -93,7 +93,7 @@ func TestMintingRefusesAnUnknownScope(t *testing.T) {
 	}
 	full := Identity{Tenant: "alex"}
 
-	if code, _ := mint(full, `{"scope":"recorder"}`); code != http.StatusBadRequest {
+	if code, _ := mint(full, `{"scope":"admin-2027"}`); code != http.StatusBadRequest {
 		t.Errorf("unknown scope: status %d, want 400", code)
 	}
 	if code, scope := mint(full, `{"scope":"read"}`); code != http.StatusOK || scope != ScopeRead {

@@ -1,0 +1,385 @@
+package hub
+
+// recordings.go — receiving recordings from the wearable's phone app.
+//
+// The design, and why it lives in the coordinator, is docs/recordings.md. In
+// short: the app uploads the audio and a small details file with a
+// recorder-scoped token; both are written outside the backed-up data
+// directory; a receipt says `complete` only once both are safely on disk and
+// the audio's checksum matches the one in the details, because the app deletes
+// the wearable's copy on that answer.
+//
+// What a recording reveals (voices, where it was made, its title) never goes
+// into hub.db, a log line, the audit log or the dashboard. Receipts hold an
+// id, a checksum, a size and a state.
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	recordingMaxAudio = 25 << 20 // the largest recording is about 22 MB
+	recordingMaxMeta  = 16 << 10 // the details file is under 1 KB today
+	// recordingConcurrent bounds uploads in flight across the coordinator, so
+	// a burst cannot crowd out the work every node depends on.
+	recordingConcurrent = 2
+	// lateDetailsWait: the wearable can add a position and the clock time up to
+	// 10 minutes after a recording starts, so an import waits this long after
+	// the audio arrived when either is still missing.
+	lateDetailsWait = 11 * time.Minute
+	retryLater      = "30" // seconds, for the 503s
+)
+
+var recordingIDRe = regexp.MustCompile(`^[0-9]{6}-[0-9a-f]{4}$`)
+
+// validRecordingID: the id becomes a file name, so it is checked before any
+// path is built from it.
+func validRecordingID(id string) bool { return recordingIDRe.MatchString(id) }
+
+var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// RecordingStore holds uploaded recordings on disk until a node imports them.
+type RecordingStore struct {
+	dir   string
+	quota int64
+	slots chan struct{}
+	mu    sync.Mutex // serialises writes to one recording's files and receipt
+}
+
+// OpenRecordingStore uses dir, which must not be inside a backed-up directory
+// (a deleted recording would live on in backups). quota bounds the total bytes
+// held at once.
+func OpenRecordingStore(dir string, quota int64) (*RecordingStore, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return &RecordingStore{dir: dir, quota: quota, slots: make(chan struct{}, recordingConcurrent)}, nil
+}
+
+func (rs *RecordingStore) path(tenant, id, part string) string {
+	ext := ".ogg"
+	if part == "meta" {
+		ext = ".meta.json"
+	}
+	return filepath.Join(rs.dir, tenant, id+ext)
+}
+
+// used is the bytes currently held, measured from the disk rather than
+// tracked, so a crash mid-write cannot leave the count wrong.
+func (rs *RecordingStore) used() int64 {
+	var n int64
+	filepath.WalkDir(rs.dir, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+// writeFile streams body to a temp file beside dst, fsyncs it and renames it
+// into place. It returns the hex SHA-256 and size of what was written, or
+// errTooLarge if the body exceeded max.
+func writeFile(dst string, body io.Reader, max int64) (string, int64, error) {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return "", 0, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".upload-*")
+	if err != nil {
+		return "", 0, err
+	}
+	defer os.Remove(tmp.Name()) // a no-op once renamed
+	sum := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, sum), io.LimitReader(body, max+1))
+	if err == nil && n > max {
+		err = errTooLarge
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(sum.Sum(nil)), n, nil
+}
+
+var errTooLarge = errors.New("too large")
+
+// recordingMeta is the part of the details file the coordinator reads. Unknown
+// fields are ignored, and the file itself is stored and passed on byte for
+// byte, never re-serialised.
+type recordingMeta struct {
+	ID    string `json:"id"`
+	Audio struct {
+		SHA256 string `json:"sha256"`
+	} `json:"audio"`
+	StartedAt string `json:"started_at"`
+	Location  struct {
+		Status string `json:"status"`
+	} `json:"location"`
+}
+
+// needsLateDetails: the position or the clock time may still arrive.
+func (m recordingMeta) needsLateDetails() bool {
+	return m.StartedAt == "" || m.Location.Status == "" || m.Location.Status == "unknown"
+}
+
+func readMeta(path string) (recordingMeta, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return recordingMeta{}, false
+	}
+	var m recordingMeta
+	if json.Unmarshal(b, &m) != nil {
+		return recordingMeta{}, false
+	}
+	return m, true
+}
+
+// Receipt is what both uploads return. sha256 and size are computed from the
+// bytes written, never taken from the client.
+type Receipt struct {
+	ID       string `json:"id"`
+	SHA256   string `json:"sha256"`
+	Size     int64  `json:"size"`
+	Complete bool   `json:"complete"`
+}
+
+// recordingRow is a receipt as stored.
+type recordingRow struct {
+	ID, Device, SHA256, State string
+	Size                      int64
+	Meta                      bool
+	AudioAt, WaitUntil        int64
+}
+
+func (t *Tenant) recording(ctx context.Context, id string) (recordingRow, bool, error) {
+	var r recordingRow
+	var meta int
+	err := t.s.db.QueryRowContext(ctx, `SELECT id, device, sha256, size, meta, state, audio_at, wait_until
+		FROM recordings WHERE tenant = ? AND id = ?`, t.id, id).
+		Scan(&r.ID, &r.Device, &r.SHA256, &r.Size, &meta, &r.State, &r.AudioAt, &r.WaitUntil)
+	if errors.Is(err, sql.ErrNoRows) {
+		return recordingRow{}, false, nil
+	}
+	r.Meta = meta != 0
+	return r, err == nil, err
+}
+
+func (t *Tenant) saveRecording(ctx context.Context, r recordingRow, now time.Time) error {
+	meta := 0
+	if r.Meta {
+		meta = 1
+	}
+	_, err := t.s.db.ExecContext(ctx, `INSERT INTO recordings
+		(tenant, id, device, sha256, size, meta, state, audio_at, wait_until, created, updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant, id) DO UPDATE SET device = excluded.device, sha256 = excluded.sha256,
+		size = excluded.size, meta = excluded.meta, state = excluded.state,
+		audio_at = excluded.audio_at, wait_until = excluded.wait_until, updated = excluded.updated`,
+		t.id, r.ID, r.Device, r.SHA256, r.Size, meta, r.State, r.AudioAt, r.WaitUntil, now.Unix(), now.Unix())
+	return err
+}
+
+// settle decides whether a row is complete, and when its import may start.
+// Rows already past `complete` keep their state.
+func (rs *RecordingStore) settle(tenant string, r *recordingRow, now time.Time) {
+	if r.State != "" && r.State != "received" {
+		return
+	}
+	r.State = "received"
+	if r.SHA256 == "" || !r.Meta {
+		return
+	}
+	m, ok := readMeta(rs.path(tenant, r.ID, "meta"))
+	if !ok || m.Audio.SHA256 != r.SHA256 {
+		return
+	}
+	r.State = "complete"
+	r.WaitUntil = now.Unix()
+	if m.needsLateDetails() {
+		r.WaitUntil = time.Unix(r.AudioAt, 0).Add(lateDetailsWait).Unix()
+	}
+}
+
+func receiptOf(r recordingRow) Receipt {
+	done := r.State == "complete" || r.State == "imported" || r.State == "importing"
+	return Receipt{ID: r.ID, SHA256: r.SHA256, Size: r.Size, Complete: done}
+}
+
+// putRecording handles PUT /api/recordings/{id}/audio and /meta.
+func (h *humanAPI) putRecording(part string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rs := h.hub.recordings
+		if rs == nil {
+			http.Error(w, "recordings are not enabled on this coordinator", http.StatusNotFound)
+			return
+		}
+		id := r.PathValue("id")
+		if !validRecordingID(id) {
+			http.Error(w, "bad recording id", http.StatusBadRequest)
+			return
+		}
+		ident, _ := IdentityFrom(r.Context())
+		tenant := tenantOf(r.Context())
+		tn := h.scope(r.Context())
+		ctx := r.Context()
+
+		declared := ""
+		if part == "audio" {
+			declared = r.Header.Get("X-Content-SHA256")
+			if !sha256Re.MatchString(declared) {
+				http.Error(w, "X-Content-SHA256 must be 64 lowercase hex characters", http.StatusBadRequest)
+				return
+			}
+		}
+
+		// Bounded: at most recordingConcurrent uploads at once. A full house is
+		// "try later", never a refusal of the recording.
+		select {
+		case rs.slots <- struct{}{}:
+			defer func() { <-rs.slots }()
+		default:
+			w.Header().Set("Retry-After", retryLater)
+			http.Error(w, "too many uploads at once, try later", http.StatusServiceUnavailable)
+			return
+		}
+
+		rs.mu.Lock()
+		defer rs.mu.Unlock()
+
+		row, _, err := tn.recording(ctx, id)
+		if err != nil {
+			w.Header().Set("Retry-After", retryLater)
+			http.Error(w, "receipts unavailable, try later", http.StatusServiceUnavailable)
+			return
+		}
+		row.ID = id
+		if row.Device == "" {
+			row.Device = strings.TrimPrefix(ident.Sub, "device:")
+		}
+		now := h.now()
+
+		switch part {
+		case "audio":
+			if row.SHA256 != "" {
+				// A repeat: the same audio gets the same receipt and nothing is
+				// stored again (the files may be gone after import). Different
+				// audio under the same id changes nothing.
+				if row.SHA256 != declared {
+					http.Error(w, "this id already holds different audio", http.StatusConflict)
+					return
+				}
+				writeJSON(w, receiptOf(row))
+				return
+			}
+			// Details that arrived first name the audio they describe; audio
+			// that is not it could never become complete, and the app would
+			// retry it forever.
+			if m, ok := readMeta(rs.path(tenant, id, "meta")); ok && m.Audio.SHA256 != "" && m.Audio.SHA256 != declared {
+				http.Error(w, "the details already stored describe different audio", http.StatusConflict)
+				return
+			}
+			if rs.quota > 0 && rs.used()+recordingMaxAudio > rs.quota {
+				w.Header().Set("Retry-After", retryLater)
+				http.Error(w, "recording storage is full, try later", http.StatusServiceUnavailable)
+				return
+			}
+			sum, n, err := writeFile(rs.path(tenant, id, "audio"), r.Body, recordingMaxAudio)
+			if errors.Is(err, errTooLarge) {
+				http.Error(w, "audio is over 25 MB", http.StatusRequestEntityTooLarge)
+				return
+			}
+			if err != nil {
+				w.Header().Set("Retry-After", retryLater)
+				http.Error(w, "could not store the audio, try later", http.StatusServiceUnavailable)
+				return
+			}
+			if sum != declared {
+				os.Remove(rs.path(tenant, id, "audio"))
+				http.Error(w, "the audio does not match X-Content-SHA256", http.StatusBadRequest)
+				return
+			}
+			row.SHA256, row.Size, row.AudioAt = sum, n, now.Unix()
+
+		case "meta":
+			body, err := io.ReadAll(io.LimitReader(r.Body, recordingMaxMeta+1))
+			if err != nil {
+				w.Header().Set("Retry-After", retryLater)
+				http.Error(w, "could not read the details, try later", http.StatusServiceUnavailable)
+				return
+			}
+			if len(body) > recordingMaxMeta {
+				http.Error(w, "details are over 16 KB", http.StatusRequestEntityTooLarge)
+				return
+			}
+			var m recordingMeta
+			if json.Unmarshal(body, &m) != nil || m.ID != id ||
+				(m.Audio.SHA256 != "" && !sha256Re.MatchString(m.Audio.SHA256)) {
+				http.Error(w, "details must be JSON whose id matches the URL", http.StatusBadRequest)
+				return
+			}
+			if row.SHA256 != "" && m.Audio.SHA256 != "" && m.Audio.SHA256 != row.SHA256 {
+				http.Error(w, "these details describe different audio", http.StatusConflict)
+				return
+			}
+			imported := row.State == "imported" || row.State == "importing"
+			// A known position is never replaced by an unknown one, and details
+			// arriving after the import has started change nothing.
+			old, had := readMeta(rs.path(tenant, id, "meta"))
+			keepOld := had && old.Location.Status != "" && old.Location.Status != "unknown" &&
+				(m.Location.Status == "" || m.Location.Status == "unknown")
+			if !keepOld && !imported {
+				if _, _, err := writeFile(rs.path(tenant, id, "meta"), strings.NewReader(string(body)), recordingMaxMeta); err != nil {
+					w.Header().Set("Retry-After", retryLater)
+					http.Error(w, "could not store the details, try later", http.StatusServiceUnavailable)
+					return
+				}
+			}
+			row.Meta = true
+		}
+
+		rs.settle(tenant, &row, now)
+		if err := tn.saveRecording(ctx, row, now); err != nil {
+			// The files are on disk but the receipt is not: never answer
+			// complete on that, so the app keeps its copy and retries.
+			w.Header().Set("Retry-After", retryLater)
+			http.Error(w, "could not save the receipt, try later", http.StatusServiceUnavailable)
+			return
+		}
+		// The id and size only: never a title, a position or audio.
+		tn.Audit(ctx, AuditEntry{Actor: actor(ctx), Action: "recording." + part, Target: id,
+			Detail: "size=" + strconv.FormatInt(row.Size, 10) + " state=" + row.State}, now)
+		writeJSON(w, receiptOf(row))
+	}
+}
+
+// SetRecordings enables the upload endpoints. nil leaves them answering 404.
+func (h *Hub) SetRecordings(rs *RecordingStore) { h.recordings = rs }
+
+func (rs *RecordingStore) String() string {
+	return fmt.Sprintf("%s (quota %d MB)", rs.dir, rs.quota>>20)
+}
