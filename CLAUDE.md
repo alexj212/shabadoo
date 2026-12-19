@@ -588,10 +588,12 @@ since exited, from a build no longer on disk, so the lookup finds no bundle ID
 binary cannot reach it; only a server started by a build carrying the plist
 can.
 
-**Not yet established:** whether a server started that way gets the prompt
-while the launcher that started it has exited (as `boot` does), and whether a
-grant survives the next upgrade, which changes the UUID. Restarting the real
-server ends every session on the Mac, so it waits for the user.
+**Outcome, 2026-12-19:** Alex reported that the mac's sessions have LAN
+access, after three upgrades to builds carrying the plist (each a new UUID).
+What made it work was not recorded here: the decisive test (probing after the
+launcher has exited, on a UUID nehelper had never seen) never reported back.
+So it is not established whether a grant survives a rebuild in general. If LAN
+access breaks after an upgrade, that is the first thing to suspect.
 
 ## Versions
 

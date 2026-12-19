@@ -104,7 +104,7 @@ answered with what it can do.
 | "what is blocked" / "what needs me" | names the sessions at a prompt and what each is asking | `input_state` and the dialog question |
 | "inbox" / "any mail" | how many messages are waiting and for which projects. It does not read mail aloud | pending deliveries |
 | "what is `<project>` doing" | that session's own status line, or that it has not said | `session_status` |
-| "tell `<project>` `<message>`" | stores mail for that project | see the rule below |
+| "tell `<project>` `<message>`" | **not in the first version**: answered with what voice can do. Later, stores mail for that project | see the rule below |
 
 Speech-to-text mangles project names ("home lab", "eye p t v"), so names are
 matched after stripping spaces and punctuation, against live projects only.
@@ -128,9 +128,10 @@ So voice is treated as an unauthenticated speaker holding a narrow credential:
    message, attributed to `voice:<source>`, and its body opens with a fixed
    line saying it was spoken aloud by an unverified speaker. The receiving
    session decides what to do with it, as it does with any peer's mail. It is
-   rate limited per source. **Whether this ships in the first version is the
-   operator's decision**, because mail to a session that runs with permissions
-   disabled is still a way to cause an action.
+   rate limited per source. **Not in the first version: Alex decided on
+   2026-12-19 that the first phase is read-only.** Mail to a session that runs
+   with permissions disabled is still a way to cause an action, so it waits
+   until the read-only version has been used.
 4. **A new device scope, `voice`, admits `POST /api/voice/ask` and nothing
    else.** The token Home Assistant holds cannot read a transcript, capture a
    pane or list devices even if it leaks. Enforced in the middleware, where
