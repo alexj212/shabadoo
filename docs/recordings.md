@@ -51,8 +51,18 @@ The risk is resource exhaustion, so the receiver is bounded where it runs:
   the disk filling is the coordinator's problem, not the recording's.
 - **At most 2 uploads at once** across the tenant, and a per-device rate limit.
   A third concurrent upload gets 503 and retries.
-- **Its own directory and mount**, so a full recordings disk cannot fill the one
-  holding `hub.db`.
+- **Its own disk.** On dm, `/srv/shabadoo-recordings` is a separate 4 GB virtual
+  disk, excluded from the weekly Proxmox image of dm (homelab, 2026-12-19), so a
+  deleted recording does not live on in a disk backup, and a full recordings
+  disk cannot fill the one holding `hub.db`. Measured first: `/srv` was on the
+  same disk as `/docker` and inside every weekly image.
+- **No disk, no uploads.** `--recordings-marker .recordings-disk` names a file
+  at the root of that disk; every upload checks for it and answers 503 when it
+  is missing. If the disk failed to mount at boot, or mounted after the hub
+  started, the folder beneath is just a folder on the backed-up disk, and
+  recordings would land there silently. homelab also made that folder
+  unwritable (root, mode 000, immutable), so there are two independent
+  refusals.
 - **A stalled upload holds nothing shared.** The body is read into a temp file
   before the receipt lock is taken, and a body that stops moving for 60 s is cut
   off, freeing its slot and temp file. Found by shaba-esp32: the first build

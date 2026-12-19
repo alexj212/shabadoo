@@ -171,6 +171,9 @@ func runHub(args []string) {
 			"(empty disables the upload endpoints)")
 	recordingsNode := fset.String("recordings-node", "",
 		"the node that imports recordings with minutes (empty leaves them waiting)")
+	recordingsMarker := fset.String("recordings-marker", "",
+		"a file that must exist in --recordings before any upload is accepted, so a "+
+			"disk that failed to mount over it refuses uploads instead of filling the folder beneath")
 	recordingsQuota := fset.Int("recordings-quota-mb", 2048,
 		"most megabytes of recordings held at once; uploads past it get 503 and retry")
 	auditDays := fset.Int("audit-retention-days", 90,
@@ -247,6 +250,13 @@ func runHub(args []string) {
 			log.Fatalf("hub: recordings: %v", rerr)
 		}
 		rec.SetRecordingsNode(*recordingsNode)
+		if *recordingsMarker != "" {
+			rec.RequireMarker(*recordingsMarker)
+			if _, err := os.Stat(filepath.Join(*recordingsDir, *recordingsMarker)); err != nil {
+				log.Printf("hub: WARNING %s has no %s, so recording uploads are refused until the "+
+					"recordings disk is mounted there", *recordingsDir, *recordingsMarker)
+			}
+		}
 		h.SetRecordings(rec)
 		log.Printf("hub: recording uploads enabled in %s, imported by node %q", rec, *recordingsNode)
 	}

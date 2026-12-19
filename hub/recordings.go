@@ -58,6 +58,13 @@ var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 type RecordingStore struct {
 	dir   string
 	node  string // the node that imports them; "" leaves them waiting
+	// marker, when set, is a file that must exist in dir before any upload is
+	// accepted. The recordings live on a disk kept out of the host's backups,
+	// mounted over dir; if that mount ever fails (at boot, or Docker starting
+	// first), dir is just a folder on the backed-up disk, and recordings would
+	// land there silently. The marker is on the separate disk, so its absence
+	// means "not mounted" and every upload gets 503. Asked for by homelab.
+	marker string
 	quota int64
 	slots chan struct{}
 	mu    sync.Mutex // serialises writes to one recording's files and receipt
@@ -295,6 +302,14 @@ func (h *humanAPI) putRecording(part string) http.HandlerFunc {
 		tn := h.scope(r.Context())
 		ctx := r.Context()
 
+		if !rs.volumeReady() {
+			// 503, not 4xx: the app keeps the file and retries, which is right,
+			// since the fault is the coordinator's disk, not the recording.
+			w.Header().Set("Retry-After", retryLater)
+			http.Error(w, "recording storage is not mounted, try later", http.StatusServiceUnavailable)
+			return
+		}
+
 		declared := ""
 		if part == "audio" {
 			declared = r.Header.Get("X-Content-SHA256")
@@ -464,6 +479,21 @@ func (h *humanAPI) putRecording(part string) http.HandlerFunc {
 		}
 		writeJSON(w, receiptOf(row))
 	}
+}
+
+// RequireMarker refuses every upload unless name exists in the recordings
+// directory. See the marker field.
+func (rs *RecordingStore) RequireMarker(name string) { rs.marker = name }
+
+// volumeReady reports whether uploads may be written: no marker is required,
+// or it is present. Checked on every upload, so a mount that appears or
+// disappears later is honoured without a restart.
+func (rs *RecordingStore) volumeReady() bool {
+	if rs.marker == "" {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(rs.dir, rs.marker))
+	return err == nil
 }
 
 // SetRecordings enables the upload endpoints. nil leaves them answering 404.

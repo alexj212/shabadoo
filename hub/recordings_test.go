@@ -478,3 +478,22 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }
+
+// With a marker required, uploads are refused (503, retried) until the marker
+// is present: a recordings disk that failed to mount must not leave uploads
+// landing on the folder beneath it. The present case is the control.
+func TestUploadsWaitForTheRecordingsDisk(t *testing.T) {
+	f := newRecFixture(t, 0)
+	f.rs.RequireMarker(".recordings-volume")
+	audio := []byte("m")
+	if code, _ := f.put("audio", recID, audio, shaOf(audio)); code != http.StatusServiceUnavailable {
+		t.Fatalf("marker missing: status %d, want 503", code)
+	}
+	if _, err := os.Stat(f.rs.path(DefaultTenant, recID, "audio")); !os.IsNotExist(err) {
+		t.Fatal("audio was written while the disk was not mounted")
+	}
+	os.WriteFile(f.dir+"/.recordings-volume", nil, 0o600)
+	if code, _ := f.put("audio", recID, audio, shaOf(audio)); code != 200 {
+		t.Fatalf("marker present: status %d, want 200", code)
+	}
+}
