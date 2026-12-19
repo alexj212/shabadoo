@@ -15,6 +15,7 @@ read-only (decided 2026-12-19).
 - nobody: `shaba todo` hides 26 rows behind its six-row cap — Alex considered and declined raising it; the cap keeps a card readable, and this is the stated cost of that
 
 ## Log
+- 2026-12-19 built the keeper (`shabadoo keeper`, launchd job dev.shabadoo.tmux): on a Mac it starts and owns the tmux server so its sessions keep LAN access. Chosen after the mac measured that nehelper resolves only a LIVE starter pid; AssociatedBundleIdentifiers did nothing. Unverified on darwin; needs an install, an overnight soak and one server restart (Alex's call)
 - 2026-12-19 Alex decided the first "Hey Shaba" phase is read-only: status, what is blocked, inbox counts, what a project is doing. "Tell <project>" waits. Recorded in docs/voice-ha.md
 - 2026-12-19 the mac's sessions are still blocked from the LAN (measured by the mac at 00:50), from a tmux server started after the plist build was installed, so the embedded plist alone does not hold. Task 2aa6249a reopened; the likely fix is a registered app bundle plus AssociatedBundleIdentifiers (TN3179)
 - 2026-10-09 homelab measured both things the voice design rested on: the Voice PE has an assistant select per wake-word slot, and Home Assistant reaches the hub (200, valid TLS). Not established: that slot 2 routes to its own assistant, or that the slots survive custom firmware

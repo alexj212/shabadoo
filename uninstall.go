@@ -246,7 +246,7 @@ func (u *uninstall) servicesLaunchd() {
 	// were renamed off a personal domain. Removed too: an uninstall that leaves
 	// a live job behind under a name the tool no longer knows is the exact
 	// failure this command exists to prevent.
-	labels := []string{hubLabel, nodeLabel, startupLabel,
+	labels := []string{hubLabel, nodeLabel, startupLabel, keeperLabel,
 		"io.dumpr.shabadoo-hub", "io.dumpr.shabadoo-node", // publish-check:allow
 		"io.dumpr.shabadoo-boot", "io.dumpr.claude-startup"} // publish-check:allow
 	for _, label := range labels {

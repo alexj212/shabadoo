@@ -255,6 +255,9 @@ func (c launchConfig) launch(ctx context.Context, cwd string, background bool) (
 
 	var args []string
 	if !c.sessionExists(ctx) {
+		// On a Mac the server should belong to the keeper, not to this
+		// short-lived command: see keeper.go. A no-op where there is none.
+		waitForKeeper(ctx)
 		// new-session is always detached; background is irrelevant here.
 		args = append([]string{"new-session", "-d", "-s", c.SessionName, "-n", name, "-c", cwd},
 			c.envArgs(cwd)...)

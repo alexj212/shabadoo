@@ -335,6 +335,7 @@ typing a code becomes annoying.
 | `setup.go`           | Installer: the `binary`/`path`/`deps`/`env`/`config` steps, plus the `installFile` backup-and-replace primitive everything writes through. |
 | `service.go`         | Platform-specific steps: systemd (linux) / launchd (darwin) service + boot launcher, and the linux-only Caddy vhost. |
 | `assets.go`          | The two `go:embed` trees (`static/`, `config/`).                |
+| `keeper.go`          | macOS: `shabadoo keeper`, the launchd job that starts and owns the tmux server so its sessions keep LAN access. Not `core.go`'s keeper of the core session. |
 | `machoplist/`        | Embeds `machoplist/Info.plist` into the darwin builds after linking (`make dist`), and repairs Go's ad hoc signature. See Local Network privacy. |
 | `tmux/tmux.go`       | Shells out to `tmux` (list / select-window / send-keys / kill-window / capture-pane), parses it. |
 | `claudelog/`         | Reads Claude Code's own session transcripts (`~/.claude/projects/*/*.jsonl`) and summarizes them. Pure file I/O — no tmux, no HTTP. |
@@ -595,11 +596,37 @@ AFTER the first plist build was installed. So a server started by a build that
 carries the plist is blocked too. What fits every reading so far: macOS found
 the bundle ID only by the starting process's PID while it was alive, and never
 by the binary's UUID, and that starter has since exited and its binary has been
-upgraded off disk. If so, a restart works only until the starter exits or the
-next upgrade. Not yet confirmed from the current nehelper lines. The likely fix
-is TN3179's route for launchd agents: `AssociatedBundleIdentifiers` naming a
-registered app bundle, so the responsible code resolves by bundle rather than
-by a pid or UUID that an upgrade destroys.
+upgraded off disk.
+
+**What the mac then measured, 2026-12-19, each on a private tmux server:**
+
+| Starter | Result |
+|---|---|
+| `win open` from a launchd job, probed 30 s after it exited | blocked: `Failed to get the signing identifier for <its pid>: No such process` |
+| the same, plus `AssociatedBundleIdentifiers` and a registered `shabadoo.app` (TN3179's route for agents) | blocked, identically. The bundle was never consulted |
+| `shabadoo serve`, alive | connects: `found bundle id com.github.alexj212.shabadoo by PID` |
+| the same server after serve was killed | still connects for 3+ minutes, with no new lookup |
+
+So nehelper resolves the responsible code through the starter's LIVE pid, and
+caches an allow that outlives it. It looks again when its cache changes, which a
+laptop that sleeps and changes networks provides, and with the starter gone that
+lookup fails for good.
+
+**So a keeper owns the tmux server on a Mac (`keeper.go`).** `setup --service`
+installs `dev.shabadoo.tmux`, a launchd job running `shabadoo keeper`: it starts
+an EMPTY server (`exit-empty off`) and then stays alive doing nothing, so every
+lookup finds a live, signed shabadoo. `launch` waits up to 6 s for it whenever
+no server is running, instead of starting one itself. `upgrade` never restarts it,
+and `setup` leaves it running when its plist is unchanged: restarting it orphans
+the server, whose sessions then lose LAN access until the server itself restarts.
+A server that predates the keeper keeps its old attribution; the keeper logs that
+at start, and the remedy is one `tmux kill-server`, after which the keeper starts
+the new one within 2 s.
+
+**Not yet verified on a Mac:** the keeper itself, and whether a live keeper keeps
+the allow across sleep, wake and a Wi-Fi change (an overnight soak). Tests here
+pin the pid check, the reload rule, and that a kept server survives having no
+sessions.
 
 ## Versions
 
@@ -1918,7 +1945,7 @@ setup`** — that would install the user-level files into root's home.
 
 | Flag        | Effect                                                                |
 |-------------|-----------------------------------------------------------------------|
-| `--service` | Runs **both** halves of a node as services — the coordinator and this host's agent, because a coordinator with no agent has nothing to show. Copies the running binary to `<bin-dir>/shabadoo` first, so `ExecStart` resolves. **linux:** `/etc/systemd/system/{hub,node}.service` + `daemon-reload`/`enable --now`/`restart` (sudo). **darwin:** `~/Library/LaunchAgents/dev.shabadoo.{hub,node}.plist` + `launchctl bootstrap` (no sudo). State (db, agent key, authorized list) lives in `--shabadoo-dir`, default `~/.config/shabadoo`. |
+| `--service` | Runs **both** halves of a node as services — the coordinator and this host's agent, because a coordinator with no agent has nothing to show. Copies the running binary to `<bin-dir>/shabadoo` first, so `ExecStart` resolves. **linux:** `/etc/systemd/system/{hub,node}.service` + `daemon-reload`/`enable --now`/`restart` (sudo). **darwin:** `~/Library/LaunchAgents/dev.shabadoo.{hub,node}.plist` + `launchctl bootstrap` (no sudo), plus `dev.shabadoo.tmux`, the keeper that owns the tmux server (see Local Network privacy), which is left running when unchanged. State (db, agent key, authorized list) lives in `--shabadoo-dir`, default `~/.config/shabadoo`. |
 | `--boot`    | Login launcher opening one window per folder in `~/.config/claude-sessions/folders`. User-scoped on both platforms, no sudo. **linux:** `~/.config/systemd/user/claude-sessions.service`. **darwin:** `~/Library/LaunchAgents/dev.shabadoo.boot.plist` (`RunAtLoad`, no `KeepAlive` — it is a one-shot, not a daemon). |
 | `--caddy`   | Appends a vhost block to `/etc/caddy/Caddyfile`. Host defaults to `tmux.<host-label>.example.com`; bind IP defaults to this host's `tailscale ip -4`. **Linux only** — on macOS bind the tailnet directly with `--addr tailscale:PORT`. |
 
@@ -1987,7 +2014,7 @@ way in means not deleting them on the way out.
 |---|---|
 | `/etc/systemd/system/shabadoo-{hub,node}.service` | disabled, removed, `daemon-reload` (sudo) |
 | `~/.config/systemd/user/claude-sessions.service` | disabled, removed |
-| `~/Library/LaunchAgents/dev.shabadoo.{hub,node,boot}.plist` | `bootout`, then removed — with their `.bak.*` |
+| `~/Library/LaunchAgents/dev.shabadoo.{hub,node,boot,tmux}.plist` | `bootout`, then removed — with their `.bak.*` |
 | `<bin-dir>/shabadoo` | only with `--all` |
 | `~/.config/shabadoo` (agent key, `hub.db`, `authorized_agents`) | **kept** unless `--purge` |
 | `~/.claude`, `~/.config/claude/env`, `~/.config/claude-sessions/folders` | **never** |

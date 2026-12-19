@@ -27,6 +27,7 @@ const sessionSkill = "config/skills/claude-sessions/SKILL.md"
 // pattern-matched so adding a command forces a decision about which it is.
 var operatorOnly = map[string]string{
 	"serve":      "runs the standalone fallback server",
+	"keeper":     "is run by launchd on a Mac to own the tmux server; a unit does this, not a session",
 	"node":       "runs the agent; a unit does this, not a session",
 	"hub":        "runs the coordinator",
 	"pair":       "enrols a human client",

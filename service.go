@@ -614,6 +614,11 @@ func (s *setup) serviceLaunchd(auth []string, coord string) error {
 			"--agents", filepath.Join(s.stateDir, "authorized_agents"),
 		}, auth...), "/tmp/hub.log"})
 	}
+	// The keeper first, so a tmux server exists (and belongs to it) before the
+	// node agent starts the core session.
+	if err := s.keeperLaunchd(bin); err != nil {
+		return err
+	}
 	agents = append(agents, job{nodeLabel, []string{bin, "node",
 		"--coord", coord,
 		"--node", hostLabel(),
@@ -639,6 +644,43 @@ func (s *setup) serviceLaunchd(auth []string, coord string) error {
 	if !s.dryRun {
 		s.report("active", "%s", s.nodeSummary(coord))
 	}
+	return nil
+}
+
+// keeperLaunchd installs the job that owns the tmux server (keeper.go).
+//
+// Unlike every other job it is NOT restarted when its plist is unchanged:
+// restarting it leaves the running tmux server attributed to a dead process,
+// and macOS then refuses that server's sessions LAN access until the server
+// itself restarts. And when it is (re)started it is not kickstarted: a
+// kickstart -k right after bootstrap kills the instance that may already have
+// started the server.
+func (s *setup) keeperLaunchd(bin string) error {
+	plist := s.plist(keeperLabel, []string{bin, "keeper"}, true, "/tmp/shabadoo-keeper.log")
+	dst := launchAgentPath(keeperLabel)
+	old, _ := os.ReadFile(dst)
+	if err := s.installFile(dst, []byte(plist), 0o644); err != nil {
+		return err
+	}
+	if s.dryRun {
+		s.printIndented(plist)
+		s.report("would run", "launchctl bootstrap gui/$UID %s (only if changed or not loaded)", dst)
+		return nil
+	}
+	service := fmt.Sprintf("gui/%d/%s", os.Getuid(), keeperLabel)
+	loaded := run("launchctl", "print", service) == nil
+	if !keeperNeedsReload(old, []byte(plist), loaded) {
+		s.report("unchanged", "%s left running (restarting it would cost the tmux server's LAN access)", keeperLabel)
+		return nil
+	}
+	if loaded {
+		s.report("warning", "%s changed and is being restarted: the running tmux server loses its "+
+			"Local Network attribution until it is restarted itself", keeperLabel)
+	}
+	if err := s.launchctlBootstrap(keeperLabel, dst, false); err != nil {
+		return err
+	}
+	s.report("loaded", "%s (owns the tmux server)", keeperLabel)
 	return nil
 }
 
@@ -758,6 +800,11 @@ func (s *setup) plist(label string, args []string, keepAlive bool, logPath strin
 // bootout failing is still fine and ignored — on a first install there is
 // nothing loaded to remove.
 func (s *setup) launchctlLoad(label, path string) error {
+	return s.launchctlBootstrap(label, path, true)
+}
+
+// launchctlBootstrap is launchctlLoad with the final kickstart optional.
+func (s *setup) launchctlBootstrap(label, path string, kick bool) error {
 	target := fmt.Sprintf("gui/%d", os.Getuid())
 	service := target + "/" + label
 
@@ -776,7 +823,9 @@ func (s *setup) launchctlLoad(label, path string) error {
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if err = run("launchctl", "bootstrap", target, path); err == nil {
-			_ = run("launchctl", "kickstart", "-k", service)
+			if kick {
+				_ = run("launchctl", "kickstart", "-k", service)
+			}
 			return nil
 		}
 		time.Sleep(time.Duration(attempt+1) * 300 * time.Millisecond)

@@ -119,6 +119,8 @@ func main() {
 		runRevoke(args[1:])
 	case "attach":
 		runAttach(args[1:])
+	case "keeper":
+		runKeeper(args[1:])
 	case "win":
 		runWin(args[1:])
 	case "boot":
@@ -225,6 +227,7 @@ usage:
   shabadoo hub [flags]            run the coordinator
   shabadoo node --coord URL       run this host's agent against a coordinator
   shabadoo serve [--addr ...]     standalone fallback for THIS host only
+  shabadoo keeper                 (macOS, run by launchd) own the tmux server so its sessions keep LAN access
 
   shabadoo pair [--self]          enrol a device: prints a pairing URL + code
   shabadoo renew                  extend this machine's device token
