@@ -314,6 +314,8 @@ CREATE TABLE IF NOT EXISTS recordings (
   wait_until INTEGER NOT NULL DEFAULT 0,
   sent_at    INTEGER NOT NULL DEFAULT 0,
   sends      INTEGER NOT NULL DEFAULT 0,
+  -- set once a person has been told this recording is overdue
+  overdue    INTEGER NOT NULL DEFAULT 0,
   created    INTEGER NOT NULL,
   updated    INTEGER NOT NULL,
   PRIMARY KEY (tenant, id)

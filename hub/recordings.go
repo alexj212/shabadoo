@@ -14,6 +14,7 @@ package hub
 // id, a checksum, a size and a state.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -69,6 +70,7 @@ func OpenRecordingStore(dir string, quota int64) (*RecordingStore, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	sweepTemps(dir)
 	return &RecordingStore{dir: dir, quota: quota, slots: make(chan struct{}, recordingConcurrent)}, nil
 }
 
@@ -95,18 +97,19 @@ func (rs *RecordingStore) used() int64 {
 	return n
 }
 
-// writeFile streams body to a temp file beside dst, fsyncs it and renames it
-// into place. It returns the hex SHA-256 and size of what was written, or
-// errTooLarge if the body exceeded max.
-func writeFile(dst string, body io.Reader, max int64) (string, int64, error) {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return "", 0, err
+// writeTemp streams body to a temp file in dir and fsyncs it, returning its
+// path, hex SHA-256 and size, or errTooLarge past max. It takes no lock: a
+// slow or stalled upload must not hold up anyone else's (found by shaba-esp32,
+// where one stalled body blocked every other upload). The caller commits or
+// removes the file.
+func writeTemp(dir string, body io.Reader, max int64) (string, string, int64, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", 0, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".upload-*")
+	tmp, err := os.CreateTemp(dir, ".upload-*")
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
-	defer os.Remove(tmp.Name()) // a no-op once renamed
 	sum := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, sum), io.LimitReader(body, max+1))
 	if err == nil && n > max {
@@ -119,12 +122,51 @@ func writeFile(dst string, body io.Reader, max int64) (string, int64, error) {
 		err = cerr
 	}
 	if err != nil {
-		return "", 0, err
+		os.Remove(tmp.Name())
+		return "", "", 0, err
 	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
-		return "", 0, err
+	return tmp.Name(), hex.EncodeToString(sum.Sum(nil)), n, nil
+}
+
+// commitFile renames a written temp file into place and fsyncs the directory,
+// so the rename itself survives a power cut. `complete` is answered after
+// this, and the app deletes its copy on that answer.
+func commitFile(tmp, dst string) error {
+	if err := os.Rename(tmp, dst); err != nil {
+		return err
 	}
-	return hex.EncodeToString(sum.Sum(nil)), n, nil
+	d, err := os.Open(filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// idleReader extends the request's read deadline each time data arrives, so a
+// slow upload that keeps moving is fine and one that stops is cut off after
+// uploadIdle instead of holding a connection, a slot and a temp file forever.
+type idleReader struct {
+	r  io.Reader
+	rc *http.ResponseController
+}
+
+var uploadIdle = 60 * time.Second // a var so a test can shorten it
+
+func (ir idleReader) Read(p []byte) (int, error) {
+	ir.rc.SetReadDeadline(time.Now().Add(uploadIdle))
+	return ir.r.Read(p)
+}
+
+// sweepTemps removes upload temp files left by a crash; they count against the
+// quota otherwise. Only at startup, when no upload can be in flight.
+func sweepTemps(dir string) {
+	filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), ".upload-") {
+			os.Remove(path)
+		}
+		return nil
+	})
 }
 
 var errTooLarge = errors.New("too large")
@@ -226,8 +268,12 @@ func (rs *RecordingStore) settle(tenant string, r *recordingRow, now time.Time) 
 	}
 }
 
+// receiptOf: complete means both halves are stored and agree. What happened at
+// the import afterwards (failed, conflict) does not change that, and a receipt
+// that flipped back would have the app retry a recording already accepted
+// (found by shaba-esp32).
 func receiptOf(r recordingRow) Receipt {
-	done := r.State == "complete" || r.State == "imported" || r.State == "importing"
+	done := r.State != "" && r.State != "received"
 	return Receipt{ID: r.ID, SHA256: r.SHA256, Size: r.Size, Complete: done}
 }
 
@@ -269,6 +315,77 @@ func (h *humanAPI) putRecording(part string) http.HandlerFunc {
 			return
 		}
 
+		dir := filepath.Join(rs.dir, tenant)
+		body := io.Reader(idleReader{r: r.Body, rc: http.NewResponseController(w)})
+
+		// The slow part, reading the body, happens BEFORE the lock, so a stalled
+		// upload holds only its own connection and slot. Everything is checked
+		// again under the lock before anything is committed.
+		var tmp, sum string
+		var size int64
+		var metaBody []byte
+		var m recordingMeta
+		switch part {
+		case "audio":
+			if row, _, _ := tn.recording(ctx, id); row.SHA256 != "" {
+				// A repeat: the same audio gets the same receipt and nothing is
+				// stored again (the files may be gone after import). Different
+				// audio under the same id changes nothing.
+				if row.SHA256 != declared {
+					http.Error(w, "this id already holds different audio", http.StatusConflict)
+					return
+				}
+				writeJSON(w, receiptOf(row))
+				return
+			}
+			// Details that arrived first name the audio they describe; audio
+			// that is not it could never become complete, and the app would
+			// retry it forever.
+			if old, ok := readMeta(rs.path(tenant, id, "meta")); ok && old.Audio.SHA256 != "" && old.Audio.SHA256 != declared {
+				http.Error(w, "the details already stored describe different audio", http.StatusConflict)
+				return
+			}
+			if rs.quota > 0 && rs.used()+recordingMaxAudio > rs.quota {
+				w.Header().Set("Retry-After", retryLater)
+				http.Error(w, "recording storage is full, try later", http.StatusServiceUnavailable)
+				return
+			}
+			var err error
+			tmp, sum, size, err = writeTemp(dir, body, recordingMaxAudio)
+			if errors.Is(err, errTooLarge) {
+				http.Error(w, "audio is over 25 MB", http.StatusRequestEntityTooLarge)
+				return
+			}
+			if err != nil {
+				w.Header().Set("Retry-After", retryLater)
+				http.Error(w, "could not store the audio, try later", http.StatusServiceUnavailable)
+				return
+			}
+			defer os.Remove(tmp) // a no-op once committed
+			if sum != declared {
+				http.Error(w, "the audio does not match X-Content-SHA256", http.StatusBadRequest)
+				return
+			}
+
+		case "meta":
+			b, err := io.ReadAll(io.LimitReader(body, recordingMaxMeta+1))
+			if err != nil {
+				w.Header().Set("Retry-After", retryLater)
+				http.Error(w, "could not read the details, try later", http.StatusServiceUnavailable)
+				return
+			}
+			if len(b) > recordingMaxMeta {
+				http.Error(w, "details are over 16 KB", http.StatusRequestEntityTooLarge)
+				return
+			}
+			if json.Unmarshal(b, &m) != nil || m.ID != id ||
+				(m.Audio.SHA256 != "" && !sha256Re.MatchString(m.Audio.SHA256)) {
+				http.Error(w, "details must be JSON whose id matches the URL", http.StatusBadRequest)
+				return
+			}
+			metaBody = b
+		}
+
 		rs.mu.Lock()
 		defer rs.mu.Unlock()
 
@@ -286,75 +403,43 @@ func (h *humanAPI) putRecording(part string) http.HandlerFunc {
 
 		switch part {
 		case "audio":
-			if row.SHA256 != "" {
-				// A repeat: the same audio gets the same receipt and nothing is
-				// stored again (the files may be gone after import). Different
-				// audio under the same id changes nothing.
-				if row.SHA256 != declared {
+			if row.SHA256 != "" { // another upload of this id finished first
+				if row.SHA256 != sum {
 					http.Error(w, "this id already holds different audio", http.StatusConflict)
 					return
 				}
 				writeJSON(w, receiptOf(row))
 				return
 			}
-			// Details that arrived first name the audio they describe; audio
-			// that is not it could never become complete, and the app would
-			// retry it forever.
-			if m, ok := readMeta(rs.path(tenant, id, "meta")); ok && m.Audio.SHA256 != "" && m.Audio.SHA256 != declared {
+			if old, ok := readMeta(rs.path(tenant, id, "meta")); ok && old.Audio.SHA256 != "" && old.Audio.SHA256 != sum {
 				http.Error(w, "the details already stored describe different audio", http.StatusConflict)
 				return
 			}
-			if rs.quota > 0 && rs.used()+recordingMaxAudio > rs.quota {
-				w.Header().Set("Retry-After", retryLater)
-				http.Error(w, "recording storage is full, try later", http.StatusServiceUnavailable)
-				return
-			}
-			sum, n, err := writeFile(rs.path(tenant, id, "audio"), r.Body, recordingMaxAudio)
-			if errors.Is(err, errTooLarge) {
-				http.Error(w, "audio is over 25 MB", http.StatusRequestEntityTooLarge)
-				return
-			}
-			if err != nil {
+			if err := commitFile(tmp, rs.path(tenant, id, "audio")); err != nil {
 				w.Header().Set("Retry-After", retryLater)
 				http.Error(w, "could not store the audio, try later", http.StatusServiceUnavailable)
 				return
 			}
-			if sum != declared {
-				os.Remove(rs.path(tenant, id, "audio"))
-				http.Error(w, "the audio does not match X-Content-SHA256", http.StatusBadRequest)
-				return
-			}
-			row.SHA256, row.Size, row.AudioAt = sum, n, now.Unix()
+			row.SHA256, row.Size, row.AudioAt = sum, size, now.Unix()
 
 		case "meta":
-			body, err := io.ReadAll(io.LimitReader(r.Body, recordingMaxMeta+1))
-			if err != nil {
-				w.Header().Set("Retry-After", retryLater)
-				http.Error(w, "could not read the details, try later", http.StatusServiceUnavailable)
-				return
-			}
-			if len(body) > recordingMaxMeta {
-				http.Error(w, "details are over 16 KB", http.StatusRequestEntityTooLarge)
-				return
-			}
-			var m recordingMeta
-			if json.Unmarshal(body, &m) != nil || m.ID != id ||
-				(m.Audio.SHA256 != "" && !sha256Re.MatchString(m.Audio.SHA256)) {
-				http.Error(w, "details must be JSON whose id matches the URL", http.StatusBadRequest)
-				return
-			}
 			if row.SHA256 != "" && m.Audio.SHA256 != "" && m.Audio.SHA256 != row.SHA256 {
 				http.Error(w, "these details describe different audio", http.StatusConflict)
 				return
 			}
-			imported := row.State == "imported" || row.State == "importing"
 			// A known position is never replaced by an unknown one, and details
-			// arriving after the import has started change nothing.
+			// arriving once the recording is past `received` change nothing,
+			// since it may already be on its way to the import node.
 			old, had := readMeta(rs.path(tenant, id, "meta"))
 			keepOld := had && old.Location.Status != "" && old.Location.Status != "unknown" &&
 				(m.Location.Status == "" || m.Location.Status == "unknown")
-			if !keepOld && !imported {
-				if _, _, err := writeFile(rs.path(tenant, id, "meta"), strings.NewReader(string(body)), recordingMaxMeta); err != nil {
+			settled := row.State == "imported" || row.State == "failed" || row.State == "conflict"
+			if !keepOld && !settled {
+				t, _, _, err := writeTemp(dir, bytes.NewReader(metaBody), recordingMaxMeta)
+				if err == nil {
+					err = commitFile(t, rs.path(tenant, id, "meta"))
+				}
+				if err != nil {
 					w.Header().Set("Retry-After", retryLater)
 					http.Error(w, "could not store the details, try later", http.StatusServiceUnavailable)
 					return

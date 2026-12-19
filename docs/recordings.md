@@ -53,6 +53,13 @@ The risk is resource exhaustion, so the receiver is bounded where it runs:
   A third concurrent upload gets 503 and retries.
 - **Its own directory and mount**, so a full recordings disk cannot fill the one
   holding `hub.db`.
+- **A stalled upload holds nothing shared.** The body is read into a temp file
+  before the receipt lock is taken, and a body that stops moving for 60 s is cut
+  off, freeing its slot and temp file. Found by shaba-esp32: the first build
+  read the body under the lock, so one stalled phone blocked every other upload.
+- **Crash-safe.** Files are fsynced, renamed into place and the directory
+  fsynced before `complete` is answered; temp files a crash leaves behind are
+  removed at startup, since they count against the quota.
 
 If the bounds turn out not to be enough, moving the endpoints into a second
 container later costs little, because the storage, the receipts and the import
@@ -85,7 +92,9 @@ whole security model up front.
 | `PUT /api/recordings/{id}/meta` | the details file as it is; returns the receipt |
 | `POST /api/devices/renew` | already exists: extends this token by 90 days |
 
-The receipt and repeat rules are draft 3's, unchanged:
+`complete`, once true, stays true: a failed or conflicting import afterwards
+does not undo that both halves were stored. The receipt and repeat rules are
+draft 3's, unchanged:
 `{"id","sha256","size","complete"}`, where `sha256` and `size` are computed
 from the bytes written and `complete` is true only when both files are on disk
 and the audio's checksum equals the one in the details. Same id and checksum
@@ -210,6 +219,12 @@ minutes on the coordinator's 2-minute watcher tick (the one `stuck.go` uses),
 then hourly, so an offline node, or a node restarted mid-import, catches up
 without the coordinator holding a copy an hour longer than it needs to. A resend during an import that is still
 running gets 75 from the lock; once it has finished, 0 "already imported".
+
+A recording still not imported a day after upload, for any reason (minutes
+missing, the node offline, 75 every time), is told to a person once. A
+transcription that fails is told too: the node reports its exit code. One cut
+short by a restart cannot report, and re-running those is minutes' business,
+since it knows which recordings lack a transcript.
 
 A `failed` or `conflict` recording is never retried, and a person is told once,
 through the same notifier as blocked sessions, with the recording id and the

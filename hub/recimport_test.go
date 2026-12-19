@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,5 +118,85 @@ func TestOnlyTheImportNodeMayFetchARecording(t *testing.T) {
 	rs.SetRecordingsNode("wsl")
 	if code, body := get(); code != 200 || body != string(audio) {
 		t.Errorf("the import node fetching: status %d body %q, want 200 and the audio", code, body)
+	}
+}
+
+// A recording still not imported a day after upload is told to a person, once,
+// with the id only, whatever the reason (shaba-esp32: minutes missing would
+// otherwise retry forever in silence).
+func TestAnOverdueRecordingIsToldOnce(t *testing.T) {
+	var told []string
+	old := notifyRecording
+	notifyRecording = func(id, text string) { told = append(told, id+": "+text) }
+	t.Cleanup(func() { notifyRecording = old })
+
+	f := newRecFixture(t, 0) // no import node: it can never be imported
+	audio := []byte("w")
+	sha := shaOf(audio)
+	f.put("audio", recID, audio, sha)
+	f.put("meta", recID, meta(recID, sha, "fixed"), "")
+
+	f.h.hub.now = func() time.Time { return f.now.Add(23 * time.Hour) }
+	f.h.hub.SweepRecordings(context.Background())
+	if len(told) != 0 {
+		t.Fatalf("told after 23 hours: %v", told)
+	}
+	f.h.hub.now = func() time.Time { return f.now.Add(25 * time.Hour) }
+	f.h.hub.SweepRecordings(context.Background())
+	f.h.hub.SweepRecordings(context.Background())
+	if len(told) != 1 || !strings.HasPrefix(told[0], recID+":") {
+		t.Fatalf("after 25 hours and two sweeps: %v; want exactly one notice naming the id", told)
+	}
+	if strings.Contains(told[0], "SECRET") || strings.Contains(told[0], "26.1") {
+		t.Fatalf("the notice carries details: %q", told[0])
+	}
+}
+
+// A failed transcription is told to a person; a successful one is not.
+func TestAFailedTranscriptionIsTold(t *testing.T) {
+	var told []string
+	old := notifyRecording
+	notifyRecording = func(id, text string) { told = append(told, id) }
+	t.Cleanup(func() { notifyRecording = old })
+
+	f := newHubFixture(t)
+	token := f.login(t) // "wsl"
+	rs, _ := OpenRecordingStore(t.TempDir(), 0)
+	rs.SetRecordingsNode("wsl")
+	f.hub.SetRecordings(rs)
+	mux := http.NewServeMux()
+	f.hub.RecordingRoutes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	report := func(exit string) int {
+		req, _ := http.NewRequest("POST", srv.URL+"/agent/recordings/"+recID+"/transcribed", strings.NewReader(`{"exit":`+exit+`}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if report("0"); len(told) != 0 {
+		t.Fatalf("a successful transcription was told: %v", told)
+	}
+	if report("75"); len(told) != 1 || told[0] != recID {
+		t.Fatalf("a failed transcription: told %v, want the id once", told)
+	}
+}
+
+// Only one claim of an overdue notice succeeds, so concurrent sweeps cannot
+// both tell a person.
+func TestOnlyOneSweepMayClaimAnOverdueNotice(t *testing.T) {
+	f := newRecFixture(t, 0)
+	audio := []byte("v")
+	f.put("audio", recID, audio, shaOf(audio))
+	ctx := context.Background()
+	if !f.h.hub.claimOverdue(ctx, DefaultTenant, recID) {
+		t.Fatal("the first claim failed")
+	}
+	if f.h.hub.claimOverdue(ctx, DefaultTenant, recID) {
+		t.Fatal("a second claim also succeeded: two sweeps would both notify")
 	}
 }

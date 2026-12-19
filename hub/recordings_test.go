@@ -335,3 +335,146 @@ func TestSettleRequiresMatchingChecksums(t *testing.T) {
 		t.Fatalf("matching halves settled as %q, want complete", row.State)
 	}
 }
+
+// serveRecordings puts the upload handlers behind a real HTTP server, so
+// connection-level behaviour (a stalled body, a read deadline) is exercised.
+func (f *recFixture) serve(t *testing.T) *httptest.Server {
+	mux := http.NewServeMux()
+	wrap := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			h(w, r.WithContext(context.WithValue(r.Context(), identityKey{},
+				Identity{Tenant: DefaultTenant, Sub: "device:phone", Scope: ScopeRecorder})))
+		}
+	}
+	mux.HandleFunc("PUT /api/recordings/{id}/audio", wrap(f.h.putRecording("audio")))
+	mux.HandleFunc("PUT /api/recordings/{id}/meta", wrap(f.h.putRecording("meta")))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// stall starts an upload that sends a little and then stops, as a phone that
+// loses signal does. Closing the returned func ends it.
+func stall(t *testing.T, url string) func() {
+	pr, pw := io.Pipe()
+	req, _ := http.NewRequest("PUT", url+"/api/recordings/000001-aaaa/audio", pr)
+	req.ContentLength = 100000
+	req.Header.Set("X-Content-SHA256", strings.Repeat("a", 64))
+	go func() {
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	pw.Write(bytes.Repeat([]byte{1}, 1000))
+	return func() { pw.Close() }
+}
+
+// One stalled upload must not hold up anyone else's (found by shaba-esp32: the
+// lock was held while the body was read, so a second recording got no answer).
+func TestAStalledUploadDoesNotBlockAnother(t *testing.T) {
+	f := newRecFixture(t, 0)
+	srv := f.serve(t)
+	defer stall(t, srv.URL)()
+	waitFor(t, "the stalled upload to hold a slot", func() bool { return len(f.rs.slots) == 1 })
+
+	audio := []byte("an ordinary upload")
+	req, _ := http.NewRequest("PUT", srv.URL+"/api/recordings/"+recID+"/audio", bytes.NewReader(audio))
+	req.Header.Set("X-Content-SHA256", shaOf(audio))
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("a second upload got no answer while another was stalled: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("second upload: status %d", resp.StatusCode)
+	}
+}
+
+// A stalled body is cut off once it stops moving, freeing its slot and its
+// temp file, rather than holding them for as long as a proxy allows.
+func TestAStalledUploadIsCutOffWhenItStopsMoving(t *testing.T) {
+	old := uploadIdle
+	uploadIdle = 300 * time.Millisecond
+	t.Cleanup(func() { uploadIdle = old })
+	f := newRecFixture(t, 0)
+	srv := f.serve(t)
+	defer stall(t, srv.URL)()
+	// First see it holding a slot: checking only for the release would pass
+	// before the stalled upload had even arrived.
+	waitFor(t, "the stalled upload to hold a slot", func() bool { return len(f.rs.slots) == 1 })
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		temps := 0
+		filepathWalk(f.dir, func(name string) {
+			if strings.HasPrefix(name, ".upload-") {
+				temps++
+			}
+		})
+		if len(f.rs.slots) == 0 && temps == 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("after the idle deadline: %d slot(s) still held", len(f.rs.slots))
+}
+
+func filepathWalk(dir string, fn func(name string)) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.IsDir() {
+			filepathWalk(dir+"/"+e.Name(), fn)
+		} else {
+			fn(e.Name())
+		}
+	}
+}
+
+// What happened at the import does not undo complete: a failed or conflicting
+// import still has both halves stored (found by shaba-esp32).
+func TestAFailedImportKeepsTheReceiptComplete(t *testing.T) {
+	for _, state := range []string{"failed", "conflict", "imported"} {
+		f := newRecFixture(t, 0)
+		audio := []byte("q")
+		sha := shaOf(audio)
+		f.put("audio", recID, audio, sha)
+		f.put("meta", recID, meta(recID, sha, "fixed"), "")
+		row, _, _ := f.st.recording(context.Background(), recID)
+		row.State = state
+		f.st.saveRecording(context.Background(), row, f.now)
+		if _, rc := f.put("meta", recID, meta(recID, sha, "fixed"), ""); !rc.Complete {
+			t.Errorf("details resent after the import %s: complete = false", state)
+		}
+		if _, rc := f.put("audio", recID, audio, sha); !rc.Complete {
+			t.Errorf("audio resent after the import %s: complete = false", state)
+		}
+	}
+}
+
+// Temp files left by a crash are cleared at startup; finished files are not.
+func TestStartupClearsLeftoverTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(dir+"/"+DefaultTenant, 0o700)
+	os.WriteFile(dir+"/"+DefaultTenant+"/.upload-123", []byte("half"), 0o600)
+	os.WriteFile(dir+"/"+DefaultTenant+"/"+recID+".ogg", []byte("whole"), 0o600)
+	if _, err := OpenRecordingStore(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir + "/" + DefaultTenant + "/.upload-123"); !os.IsNotExist(err) {
+		t.Error("a leftover temp file survived startup")
+	}
+	if _, err := os.Stat(dir + "/" + DefaultTenant + "/" + recID + ".ogg"); err != nil {
+		t.Error("startup removed a finished recording")
+	}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}

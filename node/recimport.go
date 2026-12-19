@@ -93,7 +93,7 @@ func (c *Client) importOne(ctx context.Context, id, want string) int {
 	log.Printf("node: recording %s: minutes import exit %d", id, exit)
 	if exit == 0 {
 		if mid := importedID(first); mid != "" {
-			startTranscription(mid)
+			c.startTranscription(id, mid)
 		}
 	}
 	return exit
@@ -150,10 +150,14 @@ func importedID(first string) string {
 // can rerun it after an interruption and refuses a second run of the same
 // recording, so nothing here coordinates it; its outcome never affects the
 // coordinator's copy, which is already deleted.
-func startTranscription(id string) {
-	cmd := exec.Command(minutesBin, "transcribe", id)
+// It reports the exit code to the coordinator, which tells a person when it
+// failed: otherwise the recording would sit untranscribed with only a log
+// line to show for it.
+func (c *Client) startTranscription(recID, minutesID string) {
+	cmd := exec.Command(minutesBin, "transcribe", minutesID)
 	if err := cmd.Start(); err != nil {
-		log.Printf("node: recording %s: could not start transcription: %v", id, err)
+		log.Printf("node: recording %s: could not start transcription: %v", recID, err)
+		c.reportTranscription(recID, 75)
 		return
 	}
 	go func() {
@@ -162,9 +166,24 @@ func startTranscription(id string) {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			code = ee.ExitCode()
+		} else if err != nil {
+			code = 75
 		}
-		log.Printf("node: recording %s: transcription finished, exit %d", id, code)
+		log.Printf("node: recording %s: transcription finished, exit %d", recID, code)
+		c.reportTranscription(recID, code)
 	}()
+}
+
+func (c *Client) reportTranscription(recID string, exit int) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	resp, err := c.post(ctx, "/agent/recordings/"+recID+"/transcribed",
+		[]byte(fmt.Sprintf(`{"exit":%d}`, exit)), c.tokenValue())
+	if err != nil {
+		log.Printf("node: recording %s: could not report the transcription: %v", recID, err)
+		return
+	}
+	resp.Body.Close()
 }
 
 func (c *Client) reportImport(ctx context.Context, id string, exit int) {

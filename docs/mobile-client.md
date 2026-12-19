@@ -324,6 +324,9 @@ copy on that, never earlier. The same audio again returns the same receipt; a
 different checksum under the same id is 409. Details may be resent, and a known
 position is never replaced by `unknown`.
 
+A body that stops arriving for 60 seconds is cut off; resend it. Once
+`complete` is true it stays true, whatever happens at the import afterwards.
+
 400 malformed id, body or checksum; 409 conflicting audio; 413 audio over 25 MB
 or details over 16 KB: stop that one recording. 503 (with `Retry-After` in
 seconds) means storage is full, too many uploads are in flight, or a write
