@@ -17,6 +17,7 @@ read-only (decided 2026-12-19).
 - nobody: `shaba todo` hides 26 rows behind its six-row cap — Alex considered and declined raising it; the cap keeps a card readable, and this is the stated cost of that
 
 ## Log
+- 2026-12-19 the mac's sessions reach the LAN again: the keeper started the real tmux server at 01:30:03 (Alex approved the restart), it survived a node upgrade, and curl and adb to 192.168.1.110:5555 connect with no relay. Task 2aa6249a closed; a morning check after sleep is the remaining evidence
 - 2026-12-19 v0.4.100 live on hub, wsl and mac: unknown device scopes fail closed (were full access), renewal answers 503 not 401 when it cannot save. Checked live with a full token, a temporary read-only token (GET 200, POST 403, revoked → 401) and an unknown-scope mint (400)
 - 2026-12-19 built the keeper (`shabadoo keeper`, launchd job dev.shabadoo.tmux): on a Mac it starts and owns the tmux server so its sessions keep LAN access. Chosen after the mac measured that nehelper resolves only a LIVE starter pid; AssociatedBundleIdentifiers did nothing. Unverified on darwin; needs an install, an overnight soak and one server restart (Alex's call)
 - 2026-12-19 Alex decided the first "Hey Shaba" phase is read-only: status, what is blocked, inbox counts, what a project is doing. "Tell <project>" waits. Recorded in docs/voice-ha.md

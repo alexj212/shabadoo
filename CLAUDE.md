@@ -629,8 +629,14 @@ still failed: its adb server dated from November, started inside the old
 server's tree. `adb kill-server; adb start-server` fixed it. The same holds for
 any daemon a session started before a server restart.
 
-**Not yet verified on a Mac:** the keeper itself, and whether a live keeper keeps
-the allow across sleep, wake and a Wi-Fi change (an overnight soak). Tests here
+**Measured on the mac, 2026-12-19:** the keeper (pid 86508) started the real
+server at 01:30:03, which survived a node upgrade, and Homebrew curl from a pane
+reached the router and 192.168.1.110:5555 (the original failing case) with no
+relay. In an isolated test the first lookup in a fresh server was dropped once
+while nehelper rebuilt its cache, then every attempt connected.
+
+**Not yet verified:** whether a live keeper keeps the allow across sleep, wake,
+a Wi-Fi change and a reboot. Tests here
 pin the pid check, the reload rule, and that a kept server survives having no
 sessions.
 
