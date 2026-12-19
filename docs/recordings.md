@@ -1,0 +1,194 @@
+# Recordings from the wearable: the coordinator as the receiver
+
+**Status: design, 2026-12-19. Nothing here is built or deployed.** Asked for by
+shaba-esp32 (task cee07e8d) after Alex decided at about 01:25 that the receiver
+belongs in shabadoo rather than in a separate service. Building and deploying it
+need Alex's approval. The request, receipt and repeat rules are shaba-esp32's
+`docs/upload.md` (draft 3), adopted here with the changes listed under
+"Changes to draft 3".
+
+## What it does
+
+The iPhone app copies Opus recordings off the wearable over Bluetooth and
+uploads each one to the coordinator: the audio, then a small details file. The
+coordinator stores them outside the backed-up data directory, returns a receipt
+once both are safely on disk and checksummed, and hands the recording to the
+node that runs `minutes`. That node imports it (`minutes import --meta`), which
+transcribes without delivering anything; a person reads it before it goes
+anywhere. When the import is confirmed, the coordinator deletes its copy and
+keeps only the receipt.
+
+```
+wearable ──BLE──► iPhone app ──PUT audio, PUT meta (recorder token)──► coordinator
+                                                                         │ stores in /recordings, receipt in hub.db
+                                                                         ▼
+                                                     node with minutes ◄── command on the agent stream
+                                                       │ GET the files (agent plane), check SHA-256
+                                                       │ minutes import --meta   (transcribes, never delivers)
+                                                       ▼
+                                                     POST imported ──► coordinator deletes the files, keeps the receipt
+```
+
+## Why the coordinator and not a container beside it
+
+The concern is fair: the coordinator is the single point of failure for every
+node. The case for putting it here anyway is that everything the receiver needs
+already exists and is already secured: enrolment by QR or code, per-device
+revocable tokens with an audit trail, tenancy, and a command stream to the node
+that has to do the work. A separate container would need its own credentials,
+its own revocation and its own way to reach a node, which is a second security
+model to keep correct.
+
+The risk is resource exhaustion, so the receiver is bounded where it runs:
+
+- **Streamed to disk, never buffered.** The body goes through `MaxBytesReader`
+  into a temp file in the recordings directory while SHA-256 is computed on the
+  way; memory use is a copy buffer, not the file.
+- **25 MB per file**, refused with 413. The largest recording is about 22 MB.
+- **A total quota** on the directory (default 2 GB). Over it, 503 with
+  `Retry-After`: the app keeps the file and tries later, which is right, because
+  the disk filling is the coordinator's problem, not the recording's.
+- **At most 2 uploads at once** across the tenant, and a per-device rate limit.
+  A third concurrent upload gets 503 and retries.
+- **Its own directory and mount**, so a full recordings disk cannot fill the one
+  holding `hub.db`.
+
+If the bounds turn out not to be enough, moving the endpoints into a second
+container later costs little, because the storage, the receipts and the import
+command are already behind their own interface. Starting separate costs the
+whole security model up front.
+
+## Storage
+
+- **Directory:** `--recordings DIR`, off unless set (as `--releases` is). On dm,
+  a new bind mount from `/srv/shabadoo-recordings`, deliberately NOT under
+  `/docker/shabadoo/data`, which the nightly borg run backs up: a deleted
+  recording would otherwise live on in months of backups. Homelab to confirm
+  that path is outside every backup.
+- **Files:** `<tenant>/<id>.ogg` and `<tenant>/<id>.meta.json`, written to a temp
+  name, fsynced, then renamed into place. `id` must match
+  `^[0-9]{6}-[0-9a-f]{4}$` before it is used in a path.
+- **Receipts, in hub.db:** device id, recording id, audio SHA-256, size,
+  whether the details have arrived, state (`received` → `complete` →
+  `imported`), and timestamps. Nothing from the details file: no position, no
+  title. An id, a checksum and a size describe the file without revealing it.
+- **Never logged:** tokens, positions, titles, audio. The audit log records
+  `recording.upload` and `recording.imported` with the recording id and size
+  only. Nothing about recordings appears on the dashboard or in session mail.
+
+## Endpoints (human plane, recorder scope)
+
+| Request | Effect |
+|---|---|
+| `PUT /api/recordings/{id}/audio` | the Ogg file as it is, with `X-Content-SHA256`; returns the receipt |
+| `PUT /api/recordings/{id}/meta` | the details file as it is; returns the receipt |
+| `POST /api/devices/renew` | already exists: extends this token by 90 days |
+
+The receipt and repeat rules are draft 3's, unchanged:
+`{"id","sha256","size","complete"}`, where `sha256` and `size` are computed
+from the bytes written and `complete` is true only when both files are on disk
+and the audio's checksum equals the one in the details. Same id and checksum
+returns the same receipt; a different checksum is 409 and changes nothing. A
+details file may be resent, and a known position is never replaced by
+`unknown`, which means the coordinator parses the details file to compare
+positions, without storing what it reads.
+
+**Status codes the app can rely on**, matching its needs:
+
+- 401 only when the token is unknown, expired or revoked. Tokens are checked
+  against an in-memory table, so a database problem cannot produce a 401.
+- 403 only when a valid token asks for something its scope does not allow.
+  For the app that means a bug, never a refusal of the token; draft 3 treats
+  403 as "stop and re-pair", which is acceptable but stricter than needed.
+- 400 malformed id or body, 409 conflicting checksum, 413 over 25 MB: stop that
+  one recording.
+- 5xx (including 503 for a full quota or too many uploads at once): try later.
+
+## The recorder scope, and fixing how scopes fail
+
+Today a device token has one of two scopes: `""` (full) or `read`. **Any other
+value is treated as full access**: `writeAllowed` returns true for every scope
+except `read`, every scope may GET, and the code-minting path turns an unknown
+requested scope into full. So a `recorder` token would have full access on any
+build that does not know the word. That has to change before the scope exists:
+
+1. **Fail closed on unknown scopes (ships first, on its own).** The identity
+   middleware admits a request only if the scope is known: `""` everything,
+   `read` the current read rules, anything else nothing (403). Minting refuses
+   a scope it does not know instead of widening it, and `shabadoo pair` checks
+   that the scope in the response is the one it asked for. Once this build is
+   everywhere, a later downgrade can no longer turn a recorder token into a
+   full one.
+2. **`recorder`**: admits exactly the two upload endpoints and
+   `/api/devices/renew`, and nothing else, not even a GET. Enforced in the
+   middleware, where `read` is, not by handlers declining.
+
+**Renewal:** yes. The coordinator already sends `X-Shabadoo-Token-Expires` on
+every authenticated response, and `POST /api/devices/renew` slides the expiry
+forward by 90 days without changing the token. The app renews whenever that
+header says fewer than 30 days are left, so a phone that uploads at least once
+every two months never lapses. One that is silent longer has to be paired again,
+which is the right outcome for a lost phone.
+
+**Pairing:** `shabadoo pair --scope recorder --qr` mints a single-use code that
+expires in five minutes, as for any device. The QR holds one line of JSON with
+the coordinator URL and that code; the app redeems it at
+`POST /api/devices/redeem` for its token and keeps the token in the Keychain. A
+code rather than a token means a photographed QR is useless five minutes later.
+
+## The node side: importing
+
+A new op on the existing agent stream, `recording_import`, sent to the node
+named by `--recordings-node` (wsl today), with the id and checksum:
+
+1. The node fetches both files from a new agent-plane endpoint,
+   `GET /agent/recordings/{id}/{audio|meta}`, using its agent token. This is
+   the release download path's shape: authenticated per request, streamed.
+2. It writes them to a private temp directory and checks the audio's SHA-256
+   against the receipt; a mismatch is reported, never imported.
+3. It runs `minutes import --meta <meta> <audio>` and reports the result.
+4. On success it reports `POST /agent/recordings/{id}/imported`; the
+   coordinator deletes both files and marks the receipt `imported`. The node
+   deletes its temp copies whatever happens.
+
+The coordinator sends the op when a recording becomes `complete`, and the
+hourly maintenance tick resends it for anything complete and not imported,
+so an offline node catches up when it returns. `minutes import` must be
+idempotent by recording id for that resend to be safe: minutes to confirm.
+
+## Known limits, carried over
+
+- The coordinator is tailnet-only, so the phone needs Tailscale on to upload;
+  uploads wait on the phone otherwise. The wearable cannot upload directly in
+  version one.
+- Traefik stops reading a request after 60 seconds by default, which would cut
+  off a 22 MB upload slower than about 3 Mbit/s. Homelab plans to raise it on
+  the entry point; that has to be measured with a slow 25 MB upload, since the
+  60 seconds is from the documentation.
+
+## Changes to draft 3
+
+- Paths are `/api/recordings/{id}/…` on the coordinator's host, not
+  `/v1/recordings/…` on `recorder.florida.dumpr.io`.
+- Tokens are shabadoo device tokens (enrolled by code, renewable, revoked with
+  `shabadoo revoke`), not `recorder token create`.
+- The QR carries a pairing code, not a token.
+- A full quota or too many concurrent uploads is 503, retried, not a refusal.
+- Storage is `/srv/shabadoo-recordings`, mounted into the coordinator.
+
+## Order of work
+
+1. Scopes fail closed (shabadoo, alone, deployed everywhere before step 2).
+2. The `recorder` scope, `pair --scope recorder`, the two upload endpoints,
+   receipts, quotas, and the `docs/mobile-client.md` entry the docs test
+   requires.
+3. The node side: the agent endpoints, the `recording_import` op, the resend.
+4. Deploy: the bind mount and `--recordings` flags on dm (homelab confirms the
+   path is not backed up and raises the Traefik timeout), then a slow 25 MB
+   upload test and one end-to-end recording.
+
+**Needed from others:** shaba-esp32-ios to switch the app to the new paths and
+the code-based QR, and to renew on the expiry header; shaba-esp32 to pin the
+details file's fields (checksum, start time, position); minutes to confirm
+`minutes import --meta` is idempotent by id and its exit codes; homelab for the
+mount and the timeout.

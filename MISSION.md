@@ -9,6 +9,7 @@ built. Asked for by Alex via homelab (task 5f813a4f). The first phase is
 read-only (decided 2026-12-19).
 
 ## Waiting on
+- you: approve building the recorder receiver in `docs/recordings.md` (uploads from the wearable's iPhone app, a `recorder` scope, storage outside backups, import by minutes) · risk: until it exists the wearable's recordings have nowhere to go · cost: four steps of shabadoo work plus a bind mount and a Traefik timeout change on dm
 - homelab: report whether the custom "hey shaba" firmware keeps both wake-word slots and their separate pipelines · risk: the two-pipeline split is only measured on the stock firmware · cost: part of the firmware build they are already doing
 - you: four decisions out of the 08-29 retro — ElevenLabs key, 5.5GB of home audio, two unrouted meetings, one mis-addressed send · CARRIED, NOT RE-VERIFIED since 08-30 · risk: a leaked key keeps billing and the audio keeps growing · cost: one conversation
 - me: the `subscriptions` table is empty and `session_subscribe` now has no caller worth having — decide whether the topic path is deleted or kept as dead weight · risk: two ways to address one broadcast, one of which always reaches zero · cost: an hour, once somebody confirms no external client calls it

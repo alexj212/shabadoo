@@ -2378,6 +2378,15 @@ pipeline, calling a new `POST /api/voice/ask`. It governs that work until it is
 built. The rule it sets is the one above made stricter: a room has no identity,
 so voice gets its own device scope and never types into a pane.
 
+### Recordings from the wearable (designed, not built)
+
+`docs/recordings.md` is the design for receiving recordings from the
+shaba-esp32 wearable through its iPhone app: two uploads under a new `recorder`
+device scope, stored outside the backed-up data directory, imported by the node
+that runs `minutes`, then deleted. It governs that work until it is built. Its
+first step stands on its own: today any scope other than `read` is treated as
+full access, so scopes must fail closed before a new one exists.
+
 ## The MCP bridge (`shabadoo mcp`)
 
 Each Claude session launches `shabadoo mcp`, which speaks MCP over stdio and
