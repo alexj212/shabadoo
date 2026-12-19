@@ -166,39 +166,57 @@ or `started_at` missing, the coordinator holds the import until 11 minutes after
 the audio arrived, then sends the latest details. `complete` is still returned
 at once, because the app deletes the wearable's copy on it.
 
-**Import and transcription are separate steps**, because a node command times
-out after 25 seconds and transcription takes minutes. The op imports with
-`--no-transcribe`, which is a file copy, and reports. The node then starts the
-transcription in the background on its own; its success or failure is minutes'
-business and never keeps the coordinator's copy alive, since the recording is
-already safe on the node.
+**Nothing runs inside the node command.** A node command times out after 25
+seconds, and even an import without transcription decodes the audio: minutes
+measured 20.1 s and 23.5 s for a 3-hour file (ffmpeg's Opus decode alone was
+17 s), which will exceed 25 s under load. So the op only starts the work: the
+node acknowledges at once and runs the import in the background, inside the
+long-running agent, and reports when it finishes. Transcription is a separate,
+later step that never keeps the coordinator's copy alive, since the recording
+is already safe on the node.
 
 A new op on the existing agent stream, `recording_import`, sent to the node
 named by `--recordings-node` (wsl today), with the id and checksum:
 
-1. The node fetches both files from a new agent-plane endpoint,
+1. The node acknowledges the op at once, then works in the background. One
+   import at a time per node.
+2. It fetches both files from a new agent-plane endpoint,
    `GET /agent/recordings/{id}/{audio|meta}`, using its agent token. This is
    the release download path's shape: authenticated per request, streamed.
-2. It writes them to a private temp directory and checks the audio's SHA-256
+3. It writes them to a private temp directory and checks the audio's SHA-256
    against the receipt; a mismatch is reported, never imported.
-3. It runs `minutes import --no-transcribe --meta <meta> <audio>` and reports
-   the result, then starts the transcription in the background.
-4. On success it reports `POST /agent/recordings/{id}/imported`; the
-   coordinator deletes both files and marks the receipt `imported`. The node
-   deletes its temp copies whatever happens.
+4. It runs `minutes import --no-transcribe --meta <meta> <audio>` and reports
+   the outcome to `POST /agent/recordings/{id}/result` by exit code:
 
-The coordinator sends the op when a recording becomes `complete`, and the
-hourly maintenance tick resends it for anything complete and not imported,
-so an offline node catches up when it returns.
+   | Exit | Meaning (first stdout line) | Coordinator does |
+   |---|---|---|
+   | 0 | `imported <ID>` or `already imported <ID>` (deduplicated by audio SHA-256) | deletes both files, marks the receipt `imported` |
+   | 75 | try later: the import lock is held, a write failed, or transcription failed after the audio was safely imported | keeps the files; the resend tries again |
+   | 1 | bad input: undecodable, or the checksum disagrees with the details file | keeps the files, marks `failed`, stops resending; a person looks |
+   | 3 | the recording id already holds DIFFERENT audio; nothing changed | keeps the files, marks `conflict`, stops resending; a person decides |
+   | 2, other | usage error, a bug | keeps the files, marks `failed` |
 
-**This depends on a change to minutes (gap found by shaba-esp32 at minutes
-45c66b2).** Today a second import of the same recording exits 1 with "already
-exists", the same code as a real failure, so a resend would never finish. The
-folder is named from the start time, not the recording id, and a recording
-without `started_at` uses the file's modified time, so a fresh download would
-be imported twice. For the resend to be safe, `minutes import` must key on the
-recording id and give "already imported" its own outcome (a distinct exit code,
-or 0), which the node reports as imported. shaba-esp32 has asked minutes.
+5. After a 0, the node starts `minutes transcribe <ID>` in the background.
+   It can be rerun after an interruption and refuses while another run of the
+   same recording is going, so it needs no coordination from here. Imports are
+   never delivered: `deliver` needs `--reviewed`.
+6. The node deletes its temp copies whatever happens.
+
+The coordinator sends the op when a recording becomes `complete` (or when its
+11-minute wait for late details ends), and the hourly maintenance tick resends
+it for anything still `complete` and not imported, so an offline node, or a
+node restarted mid-import, catches up. A resend during an import that is still
+running gets 75 from the lock; once it has finished, 0 "already imported".
+
+A `failed` or `conflict` recording keeps its files, so it counts against the
+quota until a person deals with it. That is deliberate: deleting audio that
+was never imported is the one mistake this flow must not make.
+
+**minutes made `import` safe to repeat** (minutes-wsl, 2026-12-19; built,
+waiting to be committed and installed). That was the gap shaba-esp32 found: a
+second import used to exit 1 like a real failure, and folders were keyed on the
+start time, so a resend could never finish and a fresh download could be
+imported twice.
 
 ## Known limits, carried over
 
@@ -234,7 +252,7 @@ or 0), which the node reports as imported. shaba-esp32 has asked minutes.
    upload test and one end-to-end recording.
 
 **Needed from others:** shaba-esp32-ios to switch the app to the new paths and
-the code-based QR, and to renew on the expiry header; minutes to make
-`minutes import` key on the recording id, with "already imported" distinct from
-a failure; homelab for the mount and the timeout. (The details file's fields
+the code-based QR, and to renew on the expiry header; minutes to install
+its safe-to-repeat `import` (built, exit codes above); homelab for the mount and
+the timeout. (The details file's fields
 are pinned above.)
