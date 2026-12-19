@@ -136,7 +136,41 @@ the coordinator URL and that code; the app redeems it at
 `POST /api/devices/redeem` for its token and keeps the token in the Keychain. A
 code rather than a token means a photographed QR is useless five minutes later.
 
+## The details file
+
+Pinned by shaba-esp32 (2026-12-19). UTF-8 JSON, under 1 KB today; the
+coordinator refuses one over 16 KB with 413. It reads only what it needs and
+ignores fields it does not know, and passes the file to minutes byte for byte.
+
+| Field | Notes |
+|---|---|
+| `id` | always present; must equal the id in the URL (else 400) |
+| `audio.sha256` | 64 lowercase hex; present once the recording is finished; must equal the audio's |
+| `audio.codec`, `audio.rate_hz`, `duration_s` | `"opus"`, `16000`, a number |
+| `time_source` | `"iphone"` or `"unknown"` |
+| `started_at`, `time_sync_age_s` | ISO 8601 with a UTC offset, and a number; both MISSING when `time_source` is `"unknown"` |
+| `location.status` | `"fixed"`, `"approximate"` or `"unknown"` |
+| `location.lat`, `lon`, `accuracy_m`, `age_s` | only when the status is not `"unknown"` |
+| `location.reason` | optional, only with `"unknown"` |
+| `bookmarks_s`, `title` | an array (empty today), and an optional string |
+
+"A known position is never replaced by unknown" compares `location.status`.
+
 ## The node side: importing
+
+**Late details are waited for.** The wearable can add a position and the clock
+time up to 10 minutes after a recording starts, and the app then resends the
+details. So when a recording becomes `complete` with `location.status` unknown
+or `started_at` missing, the coordinator holds the import until 11 minutes after
+the audio arrived, then sends the latest details. `complete` is still returned
+at once, because the app deletes the wearable's copy on it.
+
+**Import and transcription are separate steps**, because a node command times
+out after 25 seconds and transcription takes minutes. The op imports with
+`--no-transcribe`, which is a file copy, and reports. The node then starts the
+transcription in the background on its own; its success or failure is minutes'
+business and never keeps the coordinator's copy alive, since the recording is
+already safe on the node.
 
 A new op on the existing agent stream, `recording_import`, sent to the node
 named by `--recordings-node` (wsl today), with the id and checksum:
@@ -146,15 +180,24 @@ named by `--recordings-node` (wsl today), with the id and checksum:
    the release download path's shape: authenticated per request, streamed.
 2. It writes them to a private temp directory and checks the audio's SHA-256
    against the receipt; a mismatch is reported, never imported.
-3. It runs `minutes import --meta <meta> <audio>` and reports the result.
+3. It runs `minutes import --no-transcribe --meta <meta> <audio>` and reports
+   the result, then starts the transcription in the background.
 4. On success it reports `POST /agent/recordings/{id}/imported`; the
    coordinator deletes both files and marks the receipt `imported`. The node
    deletes its temp copies whatever happens.
 
 The coordinator sends the op when a recording becomes `complete`, and the
 hourly maintenance tick resends it for anything complete and not imported,
-so an offline node catches up when it returns. `minutes import` must be
-idempotent by recording id for that resend to be safe: minutes to confirm.
+so an offline node catches up when it returns.
+
+**This depends on a change to minutes (gap found by shaba-esp32 at minutes
+45c66b2).** Today a second import of the same recording exits 1 with "already
+exists", the same code as a real failure, so a resend would never finish. The
+folder is named from the start time, not the recording id, and a recording
+without `started_at` uses the file's modified time, so a fresh download would
+be imported twice. For the resend to be safe, `minutes import` must key on the
+recording id and give "already imported" its own outcome (a distinct exit code,
+or 0), which the node reports as imported. shaba-esp32 has asked minutes.
 
 ## Known limits, carried over
 
@@ -188,7 +231,7 @@ idempotent by recording id for that resend to be safe: minutes to confirm.
    upload test and one end-to-end recording.
 
 **Needed from others:** shaba-esp32-ios to switch the app to the new paths and
-the code-based QR, and to renew on the expiry header; shaba-esp32 to pin the
-details file's fields (checksum, start time, position); minutes to confirm
-`minutes import --meta` is idempotent by id and its exit codes; homelab for the
-mount and the timeout.
+the code-based QR, and to renew on the expiry header; minutes to make
+`minutes import` key on the recording id, with "already imported" distinct from
+a failure; homelab for the mount and the timeout. (The details file's fields
+are pinned above.)
