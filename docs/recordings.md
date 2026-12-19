@@ -203,13 +203,17 @@ named by `--recordings-node` (wsl today), with the id and checksum:
 6. The node deletes its temp copies whatever happens.
 
 The coordinator sends the op when a recording becomes `complete` (or when its
-11-minute wait for late details ends), and the hourly maintenance tick resends
-it for anything still `complete` and not imported, so an offline node, or a
-node restarted mid-import, catches up. A resend during an import that is still
+11-minute wait for late details ends). The node normally reports on its own;
+as a backstop, anything still `complete` and not imported is resent after 5
+minutes on the coordinator's 2-minute watcher tick (the one `stuck.go` uses),
+then hourly, so an offline node, or a node restarted mid-import, catches up
+without the coordinator holding a copy an hour longer than it needs to. A resend during an import that is still
 running gets 75 from the lock; once it has finished, 0 "already imported".
 
-A `failed` or `conflict` recording keeps its files, so it counts against the
-quota until a person deals with it. That is deliberate: deleting audio that
+A `failed` or `conflict` recording is never retried, and a person is told once,
+through the same notifier as blocked sessions, with the recording id and the
+outcome only: never a title, a position or a transcript. It keeps its files, so
+it counts against the quota until a person deals with it. That is deliberate: deleting audio that
 was never imported is the one mistake this flow must not make.
 
 **minutes made `import` safe to repeat** (minutes-wsl, 2026-12-19; built,
