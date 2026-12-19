@@ -1,7 +1,13 @@
 # Recordings from the wearable: the coordinator as the receiver
 
-**Status, 2026-12-19: steps 1–3 are built; step 1 is deployed (v0.4.100).
-Steps 2–3 are not deployed: going live is a separate yes from Alex.** Asked for by
+**Status, 2026-12-19: live as v0.4.102 on dm** (`--recordings=/recordings
+--recordings-node=wsl --recordings-marker=.recordings-disk`, bind mount
+`/srv/shabadoo-recordings`), approved by Alex. Checked live with made-up data:
+existing devices unaffected; a recorder token refused on every other endpoint
+and able to renew; a recorder code declined by the browser without being used
+up; a 25 MB upload at about 1 Mbit/s through Traefik in 215 s, landing intact on
+the separate disk. **No real recording until homelab confirms, from the log of
+the 2026-12-20 04:00 run, that the weekly Proxmox image skipped that disk.** Asked for by
 shaba-esp32 (task cee07e8d) after Alex decided at about 01:25 that the receiver
 belongs in shabadoo rather than in a separate service. Building and deploying it
 need Alex's approval. The request, receipt and repeat rules are shaba-esp32's
