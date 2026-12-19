@@ -198,6 +198,13 @@ Escalation is not possible: a read-only credential cannot mint a full-access
 code, and changing scope means revoking and re-pairing — a visible act in the
 device list.
 
+**Scopes are `""` (full, also accepted as `"full"` when minting) and `"read"`,
+and nothing else is widened.** Minting a code with any other scope is refused
+with 400. A token carrying a scope this coordinator does not know (minted by a
+newer build) gets **403 on every request**, with a body that says the token is
+valid: do not discard it, the coordinator is older than the token. Before
+2026-12-19 an unrecognised scope was treated as full access.
+
 ### Storing the token
 
 - iOS Keychain, `kSecAttrAccessibleAfterFirstUnlock` — background refresh needs
@@ -288,7 +295,13 @@ POST {coord}/api/devices/renew     → {"expires": 1801180800, "label": "…"}
 ```
 
 The token does **not** change — this extends its expiry. Nothing to re-store.
-There is no device id in the request: a token can only renew itself.
+There is no device id in the request: a token can only renew itself. The
+response's `X-Shabadoo-Token-Expires` header carries the NEW expiry, the same as
+`expires` in the body.
+
+**401 means the token is refused; 503 means try again.** If the renewal could
+not be saved, the token still works and the answer is 503 with `Retry-After`
+(seconds). Keep the token and retry; only a 401 means pair again.
 
 ### Registering for push
 

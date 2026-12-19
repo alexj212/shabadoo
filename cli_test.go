@@ -140,3 +140,23 @@ func TestLdflagValue(t *testing.T) {
 		}
 	}
 }
+
+// pair refuses to show a code with a different scope than it asked for: an
+// older coordinator widens a scope it does not know.
+func TestMintedScopeMustMatchTheRequest(t *testing.T) {
+	for _, tc := range []struct {
+		asked, got string
+		want       bool
+	}{
+		{"", "", true},
+		{"", "full", true},
+		{"read", "read", true},
+		{"read", "", false},
+		{"read", "full", false},
+		{"", "read", false},
+	} {
+		if got := mintedScopeMatches(tc.asked, tc.got); got != tc.want {
+			t.Errorf("asked %q, got %q: match = %v, want %v", tc.asked, tc.got, got, tc.want)
+		}
+	}
+}

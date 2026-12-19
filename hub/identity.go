@@ -88,6 +88,15 @@ func Middleware(p IdentityProvider, next http.Handler) http.Handler {
 			http.Error(w, "forbidden: identity carries no tenant", http.StatusForbidden)
 			return
 		}
+		// A scope this build does not know gets nothing, not everything: see
+		// normalizeScope. 403, not 401: the credential is genuine, and a client
+		// must not discard it because this coordinator is older than it is.
+		if _, known := normalizeScope(id.Scope); !known {
+			http.Error(w, fmt.Sprintf("forbidden: this credential's scope %q is not one this "+
+				"coordinator knows, so it may do nothing (the token is valid; do not discard it)",
+				id.Scope), http.StatusForbidden)
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
 	})
 }

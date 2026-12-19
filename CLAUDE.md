@@ -2384,8 +2384,11 @@ so voice gets its own device scope and never types into a pane.
 shaba-esp32 wearable through its iPhone app: two uploads under a new `recorder`
 device scope, stored outside the backed-up data directory, imported by the node
 that runs `minutes`, then deleted. It governs that work until it is built. Its
-first step stands on its own: today any scope other than `read` is treated as
-full access, so scopes must fail closed before a new one exists.
+first step is built: scopes now fail closed (`normalizeScope` in
+`hub/access.go`). Until 2026-12-19 any scope other than `read` was treated as
+full access, so a scope added later would have had full access on every older
+build. An unknown scope now gets 403 on every request, minting refuses it, and
+`shabadoo pair` refuses a code whose scope differs from the one it asked for.
 
 ## The MCP bridge (`shabadoo mcp`)
 

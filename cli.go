@@ -287,11 +287,13 @@ flags:
 	}
 
 	body := map[string]any{"label": name}
+	asked := ""
 	if *scope != "" {
 		if *scope != "read" {
 			fatalf("--scope: only `read` is a scope (omit it for full access)")
 		}
-		body["scope"] = "read"
+		asked = "read"
+		body["scope"] = asked
 	}
 	raw, err := c.do("POST", "/api/devices/code", body)
 	if err != nil {
@@ -348,6 +350,13 @@ flags:
 		} else {
 			fmt.Print("\n" + RenderTerminal(grid))
 		}
+	}
+
+	// Refuse to show a code with more access than was asked for. A coordinator
+	// that predates unknown-scope refusal widens what it does not recognise.
+	if !mintedScopeMatches(asked, minted.Scope) {
+		fatalf("the coordinator minted scope %q when %q was asked for; not showing the code. "+
+			"It is single use and expires in %ds unredeemed", minted.Scope, asked, minted.ExpiresIn)
 	}
 
 	fmt.Printf("device: %s\n", minted.Label)
@@ -2469,4 +2478,16 @@ func them(n int) string {
 		return "it"
 	}
 	return "them"
+}
+
+// mintedScopeMatches reports whether the scope a coordinator minted is the one
+// that was asked for. "full" and "" are the same scope.
+func mintedScopeMatches(asked, got string) bool {
+	norm := func(s string) string {
+		if s == "full" {
+			return ""
+		}
+		return s
+	}
+	return norm(asked) == norm(got)
 }

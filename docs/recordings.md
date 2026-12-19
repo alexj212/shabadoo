@@ -112,7 +112,8 @@ except `read`, every scope may GET, and the code-minting path turns an unknown
 requested scope into full. So a `recorder` token would have full access on any
 build that does not know the word. That has to change before the scope exists:
 
-1. **Fail closed on unknown scopes (ships first, on its own).** The identity
+1. **Fail closed on unknown scopes (ships first, on its own). BUILT
+   2026-12-19, not yet deployed.** The identity
    middleware admits a request only if the scope is known: `""` everything,
    `read` the current read rules, anything else nothing (403). Minting refuses
    a scope it does not know instead of widening it, and `shabadoo pair` checks
@@ -222,6 +223,8 @@ or 0), which the node reports as imported. shaba-esp32 has asked minutes.
 ## Order of work
 
 1. Scopes fail closed (shabadoo, alone, deployed everywhere before step 2).
+   Built 2026-12-19, with renewal answering 503 rather than 401 when it cannot
+   save; waiting on Alex to deploy.
 2. The `recorder` scope, `pair --scope recorder`, the two upload endpoints,
    receipts, quotas, and the `docs/mobile-client.md` entry the docs test
    requires.

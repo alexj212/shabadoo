@@ -28,8 +28,15 @@ import (
 // The opposite default is how "read-only" credentials end up writing.
 func writeAllowed(r *http.Request) bool {
 	id, ok := IdentityFrom(r.Context())
-	if !ok || id.Scope != ScopeRead {
-		return true // full scope, or a provider that does not do scopes at all
+	if !ok {
+		return true // a provider that does not do scopes at all
+	}
+	scope, known := normalizeScope(id.Scope)
+	if !known {
+		return false // see normalizeScope: unknown scopes fail closed
+	}
+	if scope == ScopeFull {
+		return true
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return true
@@ -1006,9 +1013,14 @@ func (h *humanAPI) enrolCode(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > 0 {
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req)
 	}
-	scope := ScopeFull
-	if req.Scope == ScopeRead {
-		scope = ScopeRead
+	// An unknown scope is refused, never widened. This used to fall through to
+	// full access, so a client asking for a scope this build does not know got
+	// a full-access code and the response's `scope` field was the only sign.
+	scope, known := normalizeScope(req.Scope)
+	if !known {
+		http.Error(w, fmt.Sprintf("unknown scope %q: a code can be minted for full access "+
+			"(omit scope) or %q", req.Scope, ScopeRead), http.StatusBadRequest)
+		return
 	}
 	// A read-only credential must not be able to mint a full-access one, or the
 	// restriction is a formality: escalation would be two calls away.
@@ -1053,9 +1065,22 @@ func (h *humanAPI) renewDevice(w http.ResponseWriter, r *http.Request) {
 
 	dev, err := h.devices.Renew(deviceID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusUnauthorized)
+		// 401 only when the token itself is refused. A renewal that could not
+		// be saved leaves a token that still works, and a client told 401
+		// discards it and asks a person to pair again (found by shaba-esp32).
+		if errors.Is(err, ErrBadDeviceToken) {
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "renewal not saved, try again later (the token is still valid): "+err.Error(),
+			http.StatusServiceUnavailable)
 		return
 	}
+	// The middleware set this header from the OLD expiry before the handler
+	// ran; a client reading it after a successful renewal would see a token
+	// about to lapse.
+	w.Header().Set("X-Shabadoo-Token-Expires", strconv.FormatInt(dev.Expires.Unix(), 10))
 	// A browser authenticated by cookie needs the cookie's own expiry moved
 	// too, or the credential stays valid server-side while the browser quietly
 	// stops sending it — a renewal that appears to work and expires anyway.

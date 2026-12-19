@@ -80,6 +80,26 @@ const (
 	ScopeRead = "read" // GETs, plus renewing its own token
 )
 
+// normalizeScope returns a scope's canonical form and whether this build knows
+// it. "full" is accepted as a name for the empty scope.
+//
+// Unknown scopes FAIL CLOSED, and that is the whole point of this function.
+// Until 2026-12-19 every scope but "read" was treated as full access: a write
+// check that only knew to restrict "read", every scope allowed to GET, and a
+// minting path that turned an unrecognised request into full. So a scope added
+// later (the recorder scope in docs/recordings.md was the occasion) would have
+// had full access on any build that predates it, after a downgrade, or when
+// minted by an older coordinator. Now an unknown scope is admitted to nothing.
+func normalizeScope(s string) (string, bool) {
+	switch s {
+	case ScopeFull, "full":
+		return ScopeFull, true
+	case ScopeRead:
+		return ScopeRead, true
+	}
+	return s, false
+}
+
 // AccessVerifier validates Cloudflare Access JWTs against the team's published
 // signing keys.
 type AccessVerifier struct {
