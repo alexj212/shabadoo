@@ -623,6 +623,12 @@ A server that predates the keeper keeps its old attribution; the keeper logs tha
 at start, and the remedy is one `tmux kill-server`, after which the keeper starts
 the new one within 2 s.
 
+**A long-lived daemon keeps the attribution it started with.** After the mac's
+server was replaced (2026-12-19), curl connected at once while `adb connect`
+still failed: its adb server dated from November, started inside the old
+server's tree. `adb kill-server; adb start-server` fixed it. The same holds for
+any daemon a session started before a server restart.
+
 **Not yet verified on a Mac:** the keeper itself, and whether a live keeper keeps
 the allow across sleep, wake and a Wi-Fi change (an overnight soak). Tests here
 pin the pid check, the reload rule, and that a kept server survives having no
