@@ -3,7 +3,7 @@ status: active
 updated: 2026-12-19
 
 ## Now
-Building the wearable's recording upload path (`docs/recordings.md`, steps 2–3; approved by Alex 2026-12-19, going live needs a second yes). Step 1, scopes fail closed, is live as v0.4.100.
+The wearable's recording upload path (`docs/recordings.md`): steps 1–3 built, step 1 live as v0.4.100; steps 2–3 wait for Alex's go-live yes.
 Designing "Hey Shaba": a room voice satellite as a shabadoo client, through Home
 Assistant's conversation stage. Design is in `docs/voice-ha.md`; nothing is
 built. Asked for by Alex via homelab (task 5f813a4f). The first phase is

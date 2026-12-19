@@ -56,6 +56,7 @@ var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // RecordingStore holds uploaded recordings on disk until a node imports them.
 type RecordingStore struct {
 	dir   string
+	node  string // the node that imports them; "" leaves them waiting
 	quota int64
 	slots chan struct{}
 	mu    sync.Mutex // serialises writes to one recording's files and receipt
@@ -373,6 +374,9 @@ func (h *humanAPI) putRecording(part string) http.HandlerFunc {
 		// The id and size only: never a title, a position or audio.
 		tn.Audit(ctx, AuditEntry{Actor: actor(ctx), Action: "recording." + part, Target: id,
 			Detail: "size=" + strconv.FormatInt(row.Size, 10) + " state=" + row.State}, now)
+		if row.State == "complete" && row.WaitUntil <= now.Unix() {
+			go h.hub.SweepRecordings(context.Background())
+		}
 		writeJSON(w, receiptOf(row))
 	}
 }

@@ -2397,7 +2397,11 @@ build. An unknown scope now gets 403 on every request, minting refuses it, and
 `shabadoo pair` refuses a code whose scope differs from the one it asked for.
 Step 2 is built too (`hub/recordings.go`, `--recordings DIR`): the `recorder`
 scope, which reaches the two uploads and renewal and nothing else, not even a
-GET, plus receipts and quotas. Not deployed: going live is a separate yes.
+GET, plus receipts and quotas. Step 3 is built (`hub/recimport.go`,
+`node/recimport.go`): the coordinator asks `--recordings-node` to import, the
+node does it in the background with `minutes import --no-transcribe`, and only
+exit 0 deletes the coordinator's copy. Steps 2–3 are not deployed: going live is
+a separate yes.
 
 ## The MCP bridge (`shabadoo mcp`)
 

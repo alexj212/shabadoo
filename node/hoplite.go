@@ -487,6 +487,9 @@ func (c *Client) dispatch(ctx context.Context, id, op string, payload json.RawMe
 		// coordinator URL and this session's token to fetch, and both are the
 		// agent's.
 		out, err = c.installTool(ctx, payload)
+	case "recording_import":
+		// Answers at once; the import runs in the background (recimport.go).
+		out, err = c.recordingImport(payload)
 	default:
 		out, err = c.handle(ctx, op, payload)
 	}

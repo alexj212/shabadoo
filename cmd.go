@@ -169,6 +169,8 @@ func runHub(args []string) {
 	recordingsDir := fset.String("recordings", "",
 		"directory for recordings uploaded from the wearable, OUTSIDE any backed-up path "+
 			"(empty disables the upload endpoints)")
+	recordingsNode := fset.String("recordings-node", "",
+		"the node that imports recordings with minutes (empty leaves them waiting)")
 	recordingsQuota := fset.Int("recordings-quota-mb", 2048,
 		"most megabytes of recordings held at once; uploads past it get 503 and retry")
 	auditDays := fset.Int("audit-retention-days", 90,
@@ -244,15 +246,17 @@ func runHub(args []string) {
 		if rerr != nil {
 			log.Fatalf("hub: recordings: %v", rerr)
 		}
+		rec.SetRecordingsNode(*recordingsNode)
 		h.SetRecordings(rec)
-		log.Printf("hub: recording uploads enabled in %s", rec)
+		log.Printf("hub: recording uploads enabled in %s, imported by node %q", rec, *recordingsNode)
 	}
 
 	mux := http.NewServeMux()
-	h.HealthRoutes(mux)   // GET /healthz — unauthenticated by necessity, see there
-	h.Routes(mux)         // agent plane: SSH-key auth, verified per request
-	h.ReleaseRoutes(mux)  // agent-plane binary download for `shabadoo upgrade`
-	h.AgentAPIRoutes(mux) // session messaging — what the MCP bridge (mcp-natsbridge) will call
+	h.HealthRoutes(mux)    // GET /healthz — unauthenticated by necessity, see there
+	h.Routes(mux)          // agent plane: SSH-key auth, verified per request
+	h.ReleaseRoutes(mux)   // agent-plane binary download for `shabadoo upgrade`
+	h.RecordingRoutes(mux) // agent-plane fetch and result for the recordings import node
+	h.AgentAPIRoutes(mux)  // session messaging — what the MCP bridge (mcp-natsbridge) will call
 	// The enrolment page ships in the embedded tree; hand it to the store,
 	// which owns the unauthenticated routes.
 	if page, err := staticFS.ReadFile("static/pair.html"); err == nil {
@@ -466,6 +470,7 @@ func stuckLoop(ctx context.Context, h *hub.Hub) {
 			return
 		case <-t.C:
 			h.SweepStuck(ctx)
+			h.SweepRecordings(ctx)
 		}
 	}
 }

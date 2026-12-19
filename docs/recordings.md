@@ -1,6 +1,7 @@
 # Recordings from the wearable: the coordinator as the receiver
 
-**Status: design, 2026-12-19. Nothing here is built or deployed.** Asked for by
+**Status, 2026-12-19: steps 1–3 are built; step 1 is deployed (v0.4.100).
+Steps 2–3 are not deployed: going live is a separate yes from Alex.** Asked for by
 shaba-esp32 (task cee07e8d) after Alex decided at about 01:25 that the receiver
 belongs in shabadoo rather than in a separate service. Building and deploying it
 need Alex's approval. The request, receipt and repeat rules are shaba-esp32's
@@ -253,6 +254,10 @@ imported twice.
    the pairing page declines a recorder code without using it up, and audio
    that contradicts details already stored is 409.
 3. The node side: the agent endpoints, the `recording_import` op, the resend.
+   Built 2026-12-19 (`hub/recimport.go`, `node/recimport.go`,
+   `--recordings-node`), not deployed. Smoke-tested through the real binary
+   (upload, receipt, files on disk); the node import is tested against a
+   stand-in minutes, not yet against the real one on a live coordinator.
 4. Deploy: the bind mount and `--recordings` flags on dm (homelab confirms the
    path is not backed up and raises the Traefik timeout), then a slow 25 MB
    upload test and one end-to-end recording.
