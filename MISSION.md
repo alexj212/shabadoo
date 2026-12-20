@@ -3,20 +3,20 @@ status: active
 updated: 2026-12-19
 
 ## Now
-The wearable's recording upload path (`docs/recordings.md`) is live as v0.4.102 and checked with made-up data. Pairing the app and the first real recording wait for homelab to confirm Sunday's 04:00 disk image skipped the recordings disk.
+The wearable's recording upload path (`docs/recordings.md`) is live as v0.4.102 and checked with made-up data. Backups confirmed clear (2026-12-20); Alex is pairing the app for one real test recording.
 Designing "Hey Shaba": a room voice satellite as a shabadoo client, through Home
 Assistant's conversation stage. Design is in `docs/voice-ha.md`; nothing is
 built. Asked for by Alex via homelab (task 5f813a4f). The first phase is
 read-only (decided 2026-12-19).
 
 ## Waiting on
-- homelab: confirm from the log of Sun 2026-12-20 04:00 that the weekly Proxmox image of dm skipped the recordings disk · risk: a deleted recording would live on in a disk image for about two weeks · cost: reading one log line
 - homelab: report whether the custom "hey shaba" firmware keeps both wake-word slots and their separate pipelines · risk: the two-pipeline split is only measured on the stock firmware · cost: part of the firmware build they are already doing
 - you: four decisions out of the 08-29 retro — ElevenLabs key, 5.5GB of home audio, two unrouted meetings, one mis-addressed send · CARRIED, NOT RE-VERIFIED since 08-30 · risk: a leaked key keeps billing and the audio keeps growing · cost: one conversation
 - me: the `subscriptions` table is empty and `session_subscribe` now has no caller worth having — decide whether the topic path is deleted or kept as dead weight · risk: two ways to address one broadcast, one of which always reaches zero · cost: an hour, once somebody confirms no external client calls it
 - nobody: `shaba todo` hides 26 rows behind its six-row cap — Alex considered and declined raising it; the cap keeps a card readable, and this is the stated cost of that
 
 ## Log
+- 2026-12-20 homelab confirmed the recordings disk is in neither the weekly pve image (only scsi0) nor borg; real recordings allowed. Alex pairing the app for one test recording
 - 2026-12-19 recorder uploads live as v0.4.102 on dm, on a separate 4 GB disk excluded from the weekly Proxmox image, behind a marker check. Checked live with made-up data, including a 25 MB upload at 1 Mbit/s through Traefik (215 s, intact). Made-up test id 999999-dead remains in the receipts table as received; it can never be imported
 - 2026-12-19 the mac's sessions reach the LAN again: the keeper started the real tmux server at 01:30:03 (Alex approved the restart), it survived a node upgrade, and curl and adb to 192.168.1.110:5555 connect with no relay. Task 2aa6249a closed; a morning check after sleep is the remaining evidence
 - 2026-12-19 v0.4.100 live on hub, wsl and mac: unknown device scopes fail closed (were full access), renewal answers 503 not 401 when it cannot save. Checked live with a full token, a temporary read-only token (GET 200, POST 403, revoked → 401) and an unknown-scope mint (400)
