@@ -172,7 +172,17 @@ rare half of it used to be written down.
 Arrow-selectable, `Down` reaches *Yes, I trust this folder*, often wants **two**
 `Enter`s.
 
-**The resume prompt is the ordinary case, and it has a price tag:**
+**Opening a folder that has history resumes its conversation**, because the
+launcher adds `--continue` whenever the folder already has transcripts (and only
+then: a folder with none starts fresh). It also always passes `--remote-control
+<alias>`, so remote control is on from the start; no manual `/remote-control`.
+
+**Whether you SEE a resume prompt is Claude Code's choice, not ours.** Measured
+both ways: an 18-day, 678k-token session showed the prompt below; on 2026-12-22
+`win open` on a folder at 89% context resumed it in full with no prompt at all
+(reported by wsl). Not established why: "Don't ask me again" chosen once, or a
+newer Claude Code. So never plan a handoff around answering the prompt; plan
+around the context loading either way. When the prompt does appear:
 
 ```
 This session is 18d 4h old and 678.8k tokens.
@@ -343,8 +353,11 @@ and they are the half you cannot guess.
 
 Three worth knowing before you meet them, because each has a cost:
 
-- **Opening a folder with history resumes it**, on a prompt whose default action
-  spends real usage. `open` is idempotent about the *window*, not the context.
+- **Opening a folder with history resumes it**, sometimes on a prompt whose
+  default action spends real usage and sometimes silently, in full. `open` is
+  idempotent about the *window*, not the context. For a clean start, `/clear`
+  after opening; `CLAUDE_RESUME=` in `~/.config/claude/env` turns resuming off
+  for every launch on that host.
 - **Escape does not give you a clean session** — it cancels the choice, not the
   resume. `shabadoo command --pane <name> /clear` does.
 - **A successful `send` means delivered, not received.** Nothing in that chain
