@@ -2504,6 +2504,15 @@ was authorised **from memory**, which is the unverified claim this file warns
 about everywhere else, and no guard would have caught it had the answer been
 different.
 
+**A measurement is the commonest leak, so run the check before committing one.**
+Recording what a peer measured means pasting real addresses and hostnames: a
+device's LAN address and a private recorder hostname went into `CLAUDE.md`,
+`MISSION.md` and `docs/recordings.md` on 2026-12-19, and `scripts_publish_check`
+failed CI on every push for three days before anyone looked (it is in the public
+history and in two release tags). Run `./scripts_publish_check.sh` before any
+commit that records a measurement, and describe the device rather than naming its
+address.
+
 **Screenshots defeat every guard here.** All of them scan tracked TEXT. An image
 of a live dashboard carries project names, host labels, a coordinator hostname in
 the address bar and pane content, and not one check fires on a pixel. Shoot

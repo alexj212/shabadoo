@@ -67,6 +67,11 @@ on` it replaces: `you` (the human), a session name, or `nobody`. A blocker
 without an owner is a complaint, and a peer reading it cannot tell whether they
 are the answer.
 
+**The owner is ONE word before the colon.** `shabadoo mission` reads the word up
+to the first `:` as the owner, so `peter-pc: …` works and `Peter's PC session: …`
+parses as no owner at all (found by thc, 2026-12-22). Run `shabadoo mission` after
+editing to see what the fleet will read.
+
 **`status` is for a reader who is not you.** `paused` and `blocked` are
 different: paused is a choice, blocked is a wait. `done` does not mean the repo
 is finished, it means this mission is — start a new one rather than reopening.

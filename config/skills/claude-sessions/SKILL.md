@@ -177,6 +177,15 @@ launcher adds `--continue` whenever the folder already has transcripts (and only
 then: a folder with none starts fresh). It also always passes `--remote-control
 <alias>`, so remote control is on from the start; no manual `/remote-control`.
 
+**And a session left on the Remote Control menu cannot receive work.** Running
+`/remote-control` on a session that is already connected opens a menu
+(Disconnect / Show QR / Continue) that owns the keyboard. The session then looks
+idle in `shaba sessions`, but mail is delivered on its next prompt and a pane at
+a modal never takes one, so a task to it sits `[WAITING]` (measured by thc on
+2026-12-22, on the wsl core session; what opened the menu was not established).
+Close it with `shaba keys --pane <name> Escape`. Escape means Continue whatever
+the cursor is on; Enter acts on the highlighted line, and one line is Disconnect.
+
 **Whether you SEE a resume prompt is Claude Code's choice, not ours.** Measured
 both ways: an 18-day, 678k-token session showed the prompt below; on 2026-12-22
 `win open` on a folder at 89% context resumed it in full with no prompt at all

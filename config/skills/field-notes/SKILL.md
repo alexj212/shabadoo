@@ -1060,3 +1060,75 @@ more confident of the two.
 The tell that this has happened: you derive something effortfully and it matches an
 existing figure suspiciously well. That is not confirmation — it is a signal to
 search for where the number already lives before doing any more work.
+
+
+---
+
+## A check that cannot fail is not a check: three that passed while testing nothing
+
+All three in one day (2026-12-19, shabadoo, building recording uploads and the
+macOS keeper). Each passed, and each would have passed with the thing it guarded
+deleted.
+
+- **A teeth-check whose fault did not compile.** The injected fault left a
+  variable unused, `go test` printed `FAIL <pkg> [build failed]`, and that reads
+  exactly like a caught fault. It is not: nothing ran. Twice in shabadoo and,
+  independently, three times in minutes the same week, where a grep for `^FAIL`
+  counted them as passes. Look for the named test's own `--- FAIL` line, and
+  inject faults that still compile (`cond && false`, `_ = v`, `(!flag || true)`),
+  never by deleting the line that uses a variable.
+- **A test that could pass before its condition existed.** "The stalled upload is
+  cut off" checked for zero slots held, and passed with the deadline removed,
+  because at its first look the stalled request had not reached the server yet.
+  A test that waits for B to stop must first see B happen.
+- **A probe taken while the thing it depended on was still alive.** A Mac LAN
+  test passed in a fresh tmux server, and was read as "a restart fixes it". It
+  passed because the process macOS checked was still running in the first few
+  seconds; in real use that process had exited hours before. The same probe,
+  delayed 30 seconds, failed. Before trusting a pass, ask what else was true at
+  that moment that will not be true later.
+
+**And a person's "it works" is a claim too.** A task was closed on "Mac has LAN
+access" from the operator; the Mac measured it blocked an hour later. What they
+saw working was Apple's own tools, which are exempt from the check that was
+failing. Reopening cost little because the claim was recorded as reported, not
+measured; record it that way.
+
+## Small traps, each paid for once
+
+- **A pipeline's exit code is its last command's.** `minutes import … | tail -5;
+  echo $?` printed 0 for a refusal that had exited 2, because `$?` was tail's;
+  `cmd | head -1` gave 141, which is SIGPIPE when head closed the pipe, not the
+  command failing. Use `${PIPESTATUS[0]}` in bash (`$pipestatus[1]` in zsh), or
+  do not pipe when the exit code is what you are measuring (minutes, 2026-12-19).
+- **A regex insert next to a trailing backslash breaks line continuation, and
+  `bash -n` still passes.** Adding two `--exclude` lines to a multi-line
+  `borg create \` with sed put them before the ` \` of the matched line, so the
+  backup would have run with half its excludes and tried to execute the rest as
+  commands; each fragment was valid shell on its own (homelab, 2026-12). Edit
+  multi-line commands by replacing whole lines exactly (assert one match), and
+  check that every line of the command but the last ends in `\`.
+- **`pkill -f PATTERN` inside `ssh host '…'` kills its own shell.** The remote
+  shell's command line contains the pattern, so the kill matches it and the
+  rest of the command silently never runs; the `[p]attern` trick fails when the
+  string appears unbracketed elsewhere in the same command (homelab, twice).
+  Kill by a pid found some other way (`ss -ltnp`, a pidfile, `$!`), or make the
+  kill its own ssh call containing nothing else.
+- **Go's `net/smtp.SendMail` only does STARTTLS.** Pointed at implicit-TLS port
+  465 it hangs or returns EOF, and it uses the From value as the envelope sender,
+  so `Name <addr>` gets 501. Any Go app's "SMTP port" setting inherits this
+  (homelab, 2026-12).
+- **`git push --follow-tags` pushes annotated tags only.** A plain `git tag v1`
+  stays local, the push succeeds, and the release that tag should trigger never
+  starts. Use `git tag -a v1 -m v1`, and check with `git ls-remote --tags`.
+- **Inside a tmux pane, `$TMUX` beats `TMUX_TMPDIR`.** A test meant to use a
+  private socket (`TMUX_TMPDIR=/tmp/x tmux …`) talks to the server you are
+  sitting in, and its cleanup `kill-server` kills that server. Prefix every such
+  command with `env -u TMUX`.
+- **macOS Local Network privacy checks a LIVE process.** For a launchd agent,
+  nehelper resolves "who is responsible" through the pid that started the
+  process tree; once that pid has exited, the lookup fails and non-Apple tools
+  get `No route to host` with no prompt. A registered app bundle plus
+  `AssociatedBundleIdentifiers` did not help. What worked was a long-lived
+  process that owns the tree (shabadoo's keeper). Details: shabadoo CLAUDE.md,
+  "Local Network privacy on darwin".

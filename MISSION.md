@@ -1,21 +1,26 @@
 # The session framework itself — coordinator, per-host agents, and the payload of skills and conventions they install.
 status: active
-updated: 2026-12-19
+updated: 2026-12-22
 
 ## Now
-The wearable's recording upload path (`docs/recordings.md`) is live as v0.4.102 and checked with made-up data. Backups confirmed clear (2026-12-20); Alex is pairing the app for one real test recording.
+The wearable's recording upload path (`docs/recordings.md`) is live as v0.4.102 and checked with made-up data; backups confirmed clear (2026-12-20). Waiting for the first real recording. A mascot for the wearable and apps is designed (three directions on a design canvas), waiting for Alex's pick.
 Designing "Hey Shaba": a room voice satellite as a shabadoo client, through Home
 Assistant's conversation stage. Design is in `docs/voice-ha.md`; nothing is
 built. Asked for by Alex via homelab (task 5f813a4f). The first phase is
 read-only (decided 2026-12-19).
 
 ## Waiting on
+- you: pair the Shaba Recorder app (`shabadoo pair --scope recorder --qr`) and send ONE short real recording, checked end to end before any others · risk: until then recordings live only on the iPhone · cost: five minutes with shaba-esp32 and the app session
+- you: two small calls: a mascot direction (Ring, Constellation or Watcher; canvas https://claude.ai/artifact/13NJHdk9idaC7evMaMxyUy), and whether `win open` gets `--fresh` for a clean start · risk: apps ship without a mascot; handoffs keep loading and paying for old context · cost: one look each
+- mac: re-check LAN access after the Mac has actually slept (keeper pid and server pid unchanged, curl to the LAN device) · risk: the keeper is unproven across sleep, wake and network change · cost: one check
 - homelab: report whether the custom "hey shaba" firmware keeps both wake-word slots and their separate pipelines · risk: the two-pipeline split is only measured on the stock firmware · cost: part of the firmware build they are already doing
 - you: four decisions out of the 08-29 retro — ElevenLabs key, 5.5GB of home audio, two unrouted meetings, one mis-addressed send · CARRIED, NOT RE-VERIFIED since 08-30 · risk: a leaked key keeps billing and the audio keeps growing · cost: one conversation
 - me: the `subscriptions` table is empty and `session_subscribe` now has no caller worth having — decide whether the topic path is deleted or kept as dead weight · risk: two ways to address one broadcast, one of which always reaches zero · cost: an hour, once somebody confirms no external client calls it
 - nobody: `shaba todo` hides 26 rows behind its six-row cap — Alex considered and declined raising it; the cap keeps a card readable, and this is the stated cost of that
 
 ## Log
+- 2026-12-22 corrected the claude-sessions skill (a folder with history resumes with or without a prompt; a session on the Remote Control menu cannot take work), the mission-and-wrapup skill (one-word owners), and added this week's paid-for lessons to field-notes from shabadoo, minutes and homelab. Found CI red since 840276a (a LAN address and a private hostname in tracked docs) and fixed it in fc1a07f
+- 2026-12-19 also: the Mac command timeouts (a sleeping laptop read as online) fixed earlier in v0.4.96-v0.4.98; recorder uploads built in steps 1-3 with shaba-esp32's harness at 0 failures; a mascot designed in three directions
 - 2026-12-20 homelab confirmed the recordings disk is in neither the weekly pve image (only scsi0) nor borg; real recordings allowed. Alex pairing the app for one test recording
 - 2026-12-19 recorder uploads live as v0.4.102 on dm, on a separate 4 GB disk excluded from the weekly Proxmox image, behind a marker check. Checked live with made-up data, including a 25 MB upload at 1 Mbit/s through Traefik (215 s, intact). Made-up test id 999999-dead remains in the receipts table as received; it can never be imported
 - 2026-12-19 the mac's sessions reach the LAN again: the keeper started the real tmux server at 01:30:03 (Alex approved the restart), it survived a node upgrade, and curl and adb to the LAN device connect with no relay. Task 2aa6249a closed; a morning check after sleep is the remaining evidence
