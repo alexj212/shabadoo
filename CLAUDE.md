@@ -631,7 +631,7 @@ any daemon a session started before a server restart.
 
 **Measured on the mac, 2026-12-19:** the keeper (pid 86508) started the real
 server at 01:30:03, which survived a node upgrade, and Homebrew curl from a pane
-reached the router and 192.168.1.110:5555 (the original failing case) with no
+reached the router and the adb device on the LAN (the original failing case) with no
 relay. In an isolated test the first lookup in a fresh server was dropped once
 while nehelper rebuilt its cache, then every attempt connected.
 

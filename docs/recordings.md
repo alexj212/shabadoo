@@ -269,7 +269,7 @@ imported twice.
 ## Changes to draft 3
 
 - Paths are `/api/recordings/{id}/…` on the coordinator's host, not
-  `/v1/recordings/…` on `recorder.florida.dumpr.io`.
+  `/v1/recordings/…` on a separate recorder host.
 - Tokens are shabadoo device tokens (enrolled by code, renewable, revoked with
   `shabadoo revoke`), not `recorder token create`.
 - The QR carries a pairing code, not a token.
