@@ -12,13 +12,14 @@ read-only (decided 2026-12-19).
 ## Waiting on
 - you: pair the Shaba Recorder app (`shabadoo pair --scope recorder --qr`) and send ONE short real recording, checked end to end before any others · risk: until then recordings live only on the iPhone · cost: five minutes with shaba-esp32 and the app session
 - you: two small calls: a mascot direction (Ring, Constellation or Watcher; canvas https://claude.ai/artifact/13NJHdk9idaC7evMaMxyUy), and whether `win open` gets `--fresh` for a clean start · risk: apps ship without a mascot; handoffs keep loading and paying for old context · cost: one look each
-- mac: re-check LAN access after the Mac has actually slept (keeper pid and server pid unchanged, curl to the LAN device) · risk: the keeper is unproven across sleep, wake and network change · cost: one check
+- mac: re-check LAN access after a network change and after a reboot (sleep/wake measured clean 2026-12-22) · risk: the keeper is unproven across those two · cost: one check each, when either happens naturally
 - homelab: report whether the custom "hey shaba" firmware keeps both wake-word slots and their separate pipelines · risk: the two-pipeline split is only measured on the stock firmware · cost: part of the firmware build they are already doing
 - you: four decisions out of the 08-29 retro — ElevenLabs key, 5.5GB of home audio, two unrouted meetings, one mis-addressed send · CARRIED, NOT RE-VERIFIED since 08-30 · risk: a leaked key keeps billing and the audio keeps growing · cost: one conversation
 - me: the `subscriptions` table is empty and `session_subscribe` now has no caller worth having — decide whether the topic path is deleted or kept as dead weight · risk: two ways to address one broadcast, one of which always reaches zero · cost: an hour, once somebody confirms no external client calls it
 - nobody: `shaba todo` hides 26 rows behind its six-row cap — Alex considered and declined raising it; the cap keeps a card readable, and this is the stated cost of that
 
 ## Log
+- 2026-12-22 mac: LAN access held across 125 sleeps on the same keeper (86508) and server; curl 3 of 3 during a DarkWake. Task 5b06ca30 closed by mac. Network change and reboot still untested
 - 2026-12-22 corrected the claude-sessions skill (a folder with history resumes with or without a prompt; a session on the Remote Control menu cannot take work), the mission-and-wrapup skill (one-word owners), and added this week's paid-for lessons to field-notes from shabadoo, minutes and homelab. Found CI red since 840276a (a LAN address and a private hostname in tracked docs) and fixed it in fc1a07f
 - 2026-12-19 also: the Mac command timeouts (a sleeping laptop read as online) fixed earlier in v0.4.96-v0.4.98; recorder uploads built in steps 1-3 with shaba-esp32's harness at 0 failures; a mascot designed in three directions
 - 2026-12-20 homelab confirmed the recordings disk is in neither the weekly pve image (only scsi0) nor borg; real recordings allowed. Alex pairing the app for one test recording

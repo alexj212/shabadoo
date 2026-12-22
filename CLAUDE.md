@@ -635,8 +635,13 @@ reached the router and the adb device on the LAN (the original failing case) wit
 relay. In an isolated test the first lookup in a fresh server was dropped once
 while nehelper rebuilt its cache, then every attempt connected.
 
-**Not yet verified:** whether a live keeper keeps the allow across sleep, wake,
-a Wi-Fi change and a reboot. Tests here
+**Sleep and wake, measured on the mac, 2026-12-22:** after 125 sleeps (mostly
+maintenance sleeps, on battery) on the same keeper and server, Homebrew curl to
+the adb device on the LAN connected 3 of 3 times from a pane during a DarkWake.
+nehelper was not inspected, so whether any lookup happened across those sleeps
+is not established.
+
+**Not yet verified:** a change of network, and a reboot. Tests here
 pin the pid check, the reload rule, and that a kept server survives having no
 sessions.
 
