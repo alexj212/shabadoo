@@ -19,6 +19,7 @@ read-only (decided 2026-12-19).
 - nobody: `shaba todo` hides 26 rows behind its six-row cap — Alex considered and declined raising it; the cap keeps a card readable, and this is the stated cost of that
 
 ## Log
+- 2026-12-26 v0.4.103 live on hub and wsl: the node keeps `claude remote-control` running (CLAUDE_RC_DIR) so the mobile app can start sessions, not only continue them. wsl runs it in /c/projects with bypassPermissions; it came back by itself 10 s after being killed. Mac was offline: task 38977de5 asks it to upgrade and set its projects root
 - 2026-12-22 mac: LAN access held across 125 sleeps on the same keeper (86508) and server; curl 3 of 3 during a DarkWake. Task 5b06ca30 closed by mac. Network change and reboot still untested
 - 2026-12-22 corrected the claude-sessions skill (a folder with history resumes with or without a prompt; a session on the Remote Control menu cannot take work), the mission-and-wrapup skill (one-word owners), and added this week's paid-for lessons to field-notes from shabadoo, minutes and homelab. Found CI red since 840276a (a LAN address and a private hostname in tracked docs) and fixed it in fc1a07f
 - 2026-12-19 also: the Mac command timeouts (a sleeping laptop read as online) fixed earlier in v0.4.96-v0.4.98; recorder uploads built in steps 1-3 with shaba-esp32's harness at 0 failures; a mascot designed in three directions
