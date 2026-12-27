@@ -99,6 +99,7 @@ func (w *windowWatcher) observe(current []hub.Session) []hub.Session {
 func watchedReporter() func(ctx context.Context, current []hub.Session) {
 	w := newWindowWatcher()
 	keeper := newCoreKeeper(coreProjectPath())
+	rc := newRCKeeper()
 
 	return func(ctx context.Context, current []hub.Session) {
 		for _, s := range w.observe(current) {
@@ -113,9 +114,15 @@ func watchedReporter() func(ctx context.Context, current []hub.Session) {
 			if s.Kind == hub.KindCore {
 				continue
 			}
+			// The remote-control server is restarted too, and its directory is
+			// not a project somebody closed.
+			if s.Name == rc.name {
+				continue
+			}
 			markDeactivated(s.CWD)
 		}
 		// Asked as a state rather than an event — see coreKeeper.observe.
 		keeper.observe(ctx, current)
+		rc.observe(ctx)
 	}
 }

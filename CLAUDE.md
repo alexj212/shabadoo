@@ -318,6 +318,7 @@ typing a code becomes annoying.
 | `cli.go`             | Operator CLI over the human API, authenticating with a device token. |
 | `project.go`         | Project identity: which directory owns a session, its path-derived name, and the one-line description read from that directory's `CLAUDE.md` frontmatter. |
 | `watch.go`           | The agent's window diff — a window that was present and is now gone is an event. Foundation under deactivation and core-session recovery. |
+| `rc.go`              | Keeps `claude remote-control` running when `CLAUDE_RC_DIR` is set, so the mobile app can start sessions on this host. |
 | `core.go`            | Keeps this node's core session running, with backoff; merges detected and declared capabilities. |
 | `deactivate.go`      | A session closed on purpose stays closed. Per-host state beside the boot list. |
 | `inbox.go`           | `shabadoo inbox` — drains this session's mail for a prompt hook. |
@@ -391,6 +392,8 @@ the defaults:
 | `CLAUDE_RESUME`       | `--continue`                                    | Resume flag (empty disables — empty is honoured, not treated as unset) |
 | `CLAUDE_SESSION_NAME` | `claude`                                        | tmux session name |
 | `CLAUDE_HOST_LABEL`   | `hostname -s` (sanitized)                       | Short host label in window names + remote-control alias |
+| `CLAUDE_RC_DIR`       | unset (off)                                     | The node agent keeps `claude remote-control` running here, in window `rc-<host>`, so the mobile app can start new sessions. See below |
+| `CLAUDE_RC_PERMISSION_MODE` | claude's default                          | Permission mode for sessions started from the app (`bypassPermissions` on wsl and mac) |
 | `CLAUDE_CONFIG_DIR`   | `$XDG_CONFIG_HOME/claude` or `~/.config/claude` | Where the `env` file is read from |
 
 The env file **wins over the process environment**, because the script it
@@ -409,6 +412,20 @@ folder list). `shabadoo config` and `shabadoo boot add/remove` edit them
 decisions with reasons written beside them, and a tool that regenerated either
 from a parsed map would delete every one of those reasons the first time it
 was used.
+
+**Starting a session from the phone needs server mode, and the agent keeps it
+running.** `--remote-control` lets the mobile app CONTINUE a session; it cannot
+CREATE one. That takes `claude remote-control` left running in a directory, and
+without it the app reports the host as not connected while every session on it
+is connected (found 2026-12-26). With `CLAUDE_RC_DIR` set, the agent checks on
+every report for a window named `rc-<host>` and starts `claude remote-control
+--name rc-<host>` there when it is missing, with the core keeper's backoff. It
+is a window in the shared tmux session rather than its own service, so on a Mac
+the sessions it spawns descend from the keeper's server and keep LAN access. It
+starts only into a tmux session that already exists, and its exit is not
+recorded as a deactivation. Sessions it spawns run inside that one window: they
+do not appear on the dashboard, and their MCP bridge identifies as
+`claude-rc-<host>`, so they share one inbox.
 
 **A launch waits about four seconds for claude to survive, and reports it if it
 does not.** The window is created with `remain-on-exit` (chained in the same

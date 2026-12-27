@@ -32,6 +32,8 @@ var configKeys = []struct{ key, def, what string }{
 	{"CLAUDE_ARGS", "--dangerously-skip-permissions", "args appended to every launch"},
 	{"CLAUDE_RESUME", "--continue", "resume flag; empty disables resuming"},
 	{"CLAUDE_SESSION_NAME", "claude", "tmux session all windows live in"},
+	{"CLAUDE_RC_DIR", "(unset: off)", "keep `claude remote-control` running here, so the mobile app can start sessions"},
+	{"CLAUDE_RC_PERMISSION_MODE", "(claude's default)", "permission mode for sessions started from the app"},
 }
 
 func runConfig(args []string) {
