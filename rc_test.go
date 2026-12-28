@@ -89,3 +89,22 @@ func TestRCCommand(t *testing.T) {
 		t.Errorf("no mode configured, but command passes one: %q", got)
 	}
 }
+
+// A directory set after the agent started is picked up on the next report,
+// with no restart. Paired: before the setting, nothing starts.
+func TestRCKeeperPicksUpConfigWithoutRestart(t *testing.T) {
+	var started int
+	k, _ := testRCKeeper(nil, &started)
+	setting := ""
+	k.reload = func(k *rcKeeper) { k.dir = setting }
+
+	k.observe(context.Background())
+	if started != 0 {
+		t.Fatalf("unset: started %d times, want 0", started)
+	}
+	setting = "/nonexistent/projects" // `shabadoo config set CLAUDE_RC_DIR …`
+	k.observe(context.Background())
+	if started != 1 {
+		t.Fatalf("set after startup: started %d times, want 1", started)
+	}
+}

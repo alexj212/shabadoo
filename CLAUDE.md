@@ -417,8 +417,8 @@ was used.
 running.** `--remote-control` lets the mobile app CONTINUE a session; it cannot
 CREATE one. That takes `claude remote-control` left running in a directory, and
 without it the app reports the host as not connected while every session on it
-is connected (found 2026-12-26). With `CLAUDE_RC_DIR` set, the agent checks on
-every report for a window named `rc-<host>` and starts `claude remote-control
+is connected (found 2026-12-26). With `CLAUDE_RC_DIR` set (re-read on every
+report, so `config set` needs no restart), the agent checks on every report for a window named `rc-<host>` and starts `claude remote-control
 --name rc-<host>` there when it is missing, with the core keeper's backoff. It
 is a window in the shared tmux session rather than its own service, so on a Mac
 the sessions it spawns descend from the keeper's server and keep LAN access. It

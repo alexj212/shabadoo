@@ -36,6 +36,12 @@ type rcKeeper struct {
 	attempts int
 	next     time.Time
 
+	// reload re-reads dir and cmd from the env file. Called on every report, so
+	// `shabadoo config set CLAUDE_RC_DIR …` takes effect without restarting the
+	// agent: read once at startup, setting it did nothing for seven minutes on
+	// the Mac until the node was restarted (2026-12-27). The file is a few lines.
+	reload func(k *rcKeeper)
+
 	// Seams, so this is testable without touching tmux.
 	windows func(ctx context.Context) ([]string, error)
 	start   func(ctx context.Context) error
@@ -57,14 +63,16 @@ func rcCommand(c launchConfig, mode string) string {
 
 func newRCKeeper() *rcKeeper {
 	c := loadLaunchConfig()
-	file := envFileMap(claudeEnvPath())
 	k := &rcKeeper{
-		dir:     file["CLAUDE_RC_DIR"],
 		name:    rcWindowName(c),
-		cmd:     rcCommand(c, file["CLAUDE_RC_PERMISSION_MODE"]),
 		windows: c.windowNames,
 		now:     time.Now,
 		exists:  isDir,
+	}
+	k.reload = func(k *rcKeeper) {
+		file := envFileMap(claudeEnvPath())
+		k.dir = file["CLAUDE_RC_DIR"]
+		k.cmd = rcCommand(c, file["CLAUDE_RC_PERMISSION_MODE"])
 	}
 	k.start = func(ctx context.Context) error {
 		// Only into a tmux session that already exists. Creating the session is
@@ -86,6 +94,9 @@ func newRCKeeper() *rcKeeper {
 // observe starts the server if its window is absent. Asked as a state, like the
 // core keeper, so an agent starting while the server is down also recovers it.
 func (k *rcKeeper) observe(ctx context.Context) {
+	if k.reload != nil {
+		k.reload(k)
+	}
 	if k.dir == "" {
 		return
 	}
