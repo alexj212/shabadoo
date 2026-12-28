@@ -160,3 +160,17 @@ func TestMintedScopeMustMatchTheRequest(t *testing.T) {
 		}
 	}
 }
+
+// The pair: nothing skipped is silent, anything skipped is reported with the
+// count and the names. The caller exits non-zero exactly when this is non-empty.
+func TestSkippedReport(t *testing.T) {
+	if got := skippedReport(nil, 4); got != "" {
+		t.Errorf("nothing skipped: got %q, want empty", got)
+	}
+	got := skippedReport([]string{"shabadoo-darwin-amd64", "shabadoo-darwin-arm64"}, 4)
+	for _, want := range []string{"2 of 4", "shabadoo-darwin-amd64", "shabadoo-darwin-arm64"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("report %q does not mention %q", got, want)
+		}
+	}
+}

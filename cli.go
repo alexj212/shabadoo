@@ -1896,10 +1896,12 @@ flags:
 	}
 
 	var posted []cliRelease
+	var skipped []string
 	for _, f := range files {
 		ver, platform, err := binaryStamp(f)
 		if err != nil {
 			warnf("%s: %v", filepath.Base(f), err)
+			skipped = append(skipped, filepath.Base(f))
 			continue
 		}
 		if *version != "" {
@@ -1908,6 +1910,7 @@ flags:
 		rel, err := publishFile(c, f, ver, platform)
 		if err != nil {
 			warnf("%s: %v", filepath.Base(f), err)
+			skipped = append(skipped, filepath.Base(f))
 			continue
 		}
 		fmt.Printf("published %s %s  %s  %.1f MB\n",
@@ -1932,6 +1935,27 @@ flags:
 	if len(posted) > 0 {
 		verifyFetchable(c, posted)
 	}
+	if msg := skippedReport(skipped, len(files)); msg != "" {
+		fmt.Fprint(os.Stderr, msg)
+		os.Exit(1)
+	}
+}
+
+// skippedReport says how many files were NOT published, or "" when all were.
+//
+// A skipped file used to be a warning in the middle of the output, followed by
+// exit 0 and "confirmed fetchable: all 2", which counted only what had been
+// uploaded. On 2026-12-26 both darwin builds were skipped that way (`go` was
+// not on PATH, so their version could not be read), the output was piped
+// through `tail`, and the Mac sat a release behind with nothing to upgrade to.
+// So the last line names the shortfall and the exit status carries it.
+func skippedReport(skipped []string, total int) string {
+	if len(skipped) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n! %d of %d NOT published: %s\n"+
+		"  nodes on those platforms have nothing newer to upgrade to\n",
+		len(skipped), total, strings.Join(skipped, ", "))
 }
 
 // verifyFetchable confirms every release just uploaded is listed by the

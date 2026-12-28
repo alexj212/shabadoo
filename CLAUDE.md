@@ -500,6 +500,14 @@ one would trade a reporting gap for an outage; but it never reports silence as
 success, because the failure being caught is precisely one that looked like
 success.
 
+**A file it could not publish fails the command.** A skipped file used to be a
+warning mid-output, then exit 0 and `confirmed fetchable: all 2`, counting only
+what was uploaded. On 2026-12-26 both darwin builds were skipped that way: their
+version is read with `go version -m`, `go` was not on PATH, and with the output
+piped through `tail` the Mac sat a release behind with nothing to upgrade to. Now
+the last line says `N of M NOT published` with the names, and `publish` exits 1.
+Cross-compiled darwin builds still need Go on PATH (or `--version`).
+
 **The general form, and it now has three instances in this file:** `codesign`
 exiting 0 does not mean the blob attached; a 200 on an upload does not mean a
 node can pull it; a green agent report does not mean the config applied. **Read
